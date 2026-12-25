@@ -85,12 +85,16 @@ class ToyModule(BaseLightningModule):
                 train_stage: {name: [name] for name in names} | {"val": [names[0]]}
             },
         }
+        model_cfg = munch.munchify(model)
+        loss_cfg = munch.munchify(lossfuncs)
         super().__init__(
-            munch.munchify(model),
-            munch.munchify(lossfuncs),
+            model_cfg,
+            loss_cfg,
             optimizer_order=list(names),
             train_stage=train_stage,
         )
+        self.model_cfg = model_cfg
+        self.loss_cfg = loss_cfg
         self.names = names
         self.lr = lr
         self.activation = activation

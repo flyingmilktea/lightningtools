@@ -28,13 +28,29 @@ while ray_logger.hasHandlers():
 class BaseLightningModule(L.LightningModule):
     def __init__(
         self,
-        model=None,
+        model,
         lossfuncs=None,
         optimizer_order=None,
         train_stage="default",
         gradient_clip_val=None,
+        optimizer=None,
     ):
+        """optimizer is a function from parameters to an optimizer. It replaces
+        configure_optimizers when there is only one optimizer.
+        """
         super().__init__()
+        if optimizer_order is None:
+            optimizer_order = list(model.pipelines[train_stage])
+            if len(optimizer_order) != 1:
+                raise ValueError(
+                    f"optimizer_order is needed to order pipelines {optimizer_order}."
+                )
+        if optimizer is not None and len(optimizer_order) != 1:
+            raise ValueError(
+                "optimizer only supports a single optimizer, "
+                "override configure_optimizers instead."
+            )
+        self.optimizer_fn = optimizer
         self.automatic_optimization = False
         self.optimizer_idx_map: Any = optimizer_order
         self.gradient_clip_val = gradient_clip_val
@@ -113,6 +129,14 @@ class BaseLightningModule(L.LightningModule):
             "model_output": model_output,
             "loss": total_loss,
         }
+
+    def configure_optimizers(self):
+        if self.optimizer_fn is None:
+            return super().configure_optimizers()
+        params = self.parameters()
+        if isinstance(self.param_group, dict):
+            params = self.param_group[self.optimizer_idx_map[0]]
+        return self.optimizer_fn([p for p in params if p.requires_grad])
 
     def on_train_epoch_end(self):
         self.step_lr_schedulers("epoch", self.current_epoch)

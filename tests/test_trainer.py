@@ -1,4 +1,5 @@
 import math
+from functools import partial
 from typing import Any
 
 import pytest
@@ -6,7 +7,7 @@ import torch
 from conftest import ToyDataset, ToyModule
 from omegaconf import OmegaConf
 
-from lightningtools.trainer import load_pretrained_module
+from lightningtools.trainer import BaseLightningModule, load_pretrained_module
 
 
 @pytest.mark.parametrize("names", [("g",), ("g", "d")])
@@ -100,3 +101,30 @@ def test_get_method_resolver_is_registered():
     )
 
     assert cfg.fn is math.sqrt
+
+
+class SingleOptimizerModule(ToyModule):
+    configure_optimizers = BaseLightningModule.configure_optimizers
+
+
+def test_single_optimizer_from_argument(fit):
+    module: Any = SingleOptimizerModule()
+    module.optimizer_fn = partial(torch.optim.SGD, lr=0.5)
+
+    trainer = fit(module)
+
+    assert trainer.optimizers[0].param_groups[0]["lr"] == 0.5
+
+
+def test_optimizer_order_defaults_to_only_pipeline():
+    module = ToyModule()
+    model, lossfuncs = module.model_cfg, module.loss_cfg
+
+    assert BaseLightningModule(model, lossfuncs).optimizer_idx_map == ["g"]
+
+
+def test_optimizer_order_is_required_for_multiple_pipelines():
+    module = ToyModule(("g", "d"))
+
+    with pytest.raises(ValueError, match="optimizer_order"):
+        BaseLightningModule(module.model_cfg, module.loss_cfg)
