@@ -12,6 +12,36 @@ Customization on top of pytorch-lightning for quick and easy experimentations. I
 - Functional and high composability
 - Dependency injection
 
+## Usage
+
+One model and one optimizer only need a short config, no python code. See
+[examples/image_classifier](examples/image_classifier/configs/config.yaml):
+
+```yaml
+lightning_module:
+  _target_: lightningtools.trainer.BaseLightningModule
+  model: ...                  # any torch.nn.Module
+  inputs: {input: image}      # argument of the model: name in the batch
+  output: logits              # name for the result of the model
+  loss:
+    ce:
+      fn: ...                 # any function or module
+      inputs: {input: logits, target: label}
+  optimizer:
+    _target_: torch.optim.AdamW
+    _partial_: true
+    lr: 0.01
+```
+
+`inputs` can be left out when argument names already match. Run it with
+
+```sh
+cd examples/image_classifier
+uv run python -m lightningtools.trainer
+```
+
+Use `model`, `lossfuncs` and `optimizer_order` for multiple optimizers or stages.
+
 ## Setup
 
 `make install-dev`

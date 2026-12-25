@@ -17,6 +17,7 @@ from omegaconf import DictConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import reporter
+from lightningtools.simple import expand_simple_config
 from lightningtools.utils import build_loss, build_module_pipeline, detach_any
 
 ray.data.DataContext.get_current().enable_progress_bars = False
@@ -34,11 +35,33 @@ class BaseLightningModule(L.LightningModule):
         train_stage="default",
         gradient_clip_val=None,
         optimizer=None,
+        inputs=None,
+        output=None,
+        loss=None,
     ):
-        """optimizer is a function from parameters to an optimizer. It replaces
+        """Takes either the full form (model, lossfuncs, optimizer_order, train_stage),
+        or the short form (model, loss, inputs, output) where model is a plain module.
+
+        optimizer is a function from parameters to an optimizer. It replaces
         configure_optimizers when there is only one optimizer.
         """
         super().__init__()
+        if isinstance(model, torch.nn.Module):
+            if lossfuncs is not None or optimizer_order is not None:
+                raise ValueError(
+                    "lossfuncs and optimizer_order belong to the full config form, "
+                    "use loss and optimizer with a plain model."
+                )
+            if train_stage != "default":
+                raise ValueError("train_stage needs the full config form.")
+            model, lossfuncs = expand_simple_config(model, loss, inputs, output)
+            logger.info(
+                f"expanded config: pipelines={model.pipelines}, "
+                f"losses={lossfuncs.loss_sets}"
+            )
+        elif not (inputs is None and output is None and loss is None):
+            raise ValueError("inputs, output and loss need a plain module as model.")
+
         if optimizer_order is None:
             optimizer_order = list(model.pipelines[train_stage])
             if len(optimizer_order) != 1:
