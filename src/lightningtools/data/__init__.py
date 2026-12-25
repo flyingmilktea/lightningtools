@@ -1,28 +1,161 @@
-"""Dataset for reconstruction scheme."""
+"""Data module for Hugging Face, PyTorch and Ray datasets."""
+
+import sys
+from typing import Any
 
 import lightning as L
+import torch
 from loguru import logger
 from omegaconf import ListConfig
+from torch.utils.data import DataLoader, IterableDataset, default_collate
+
+SHUFFLE_BUFFER = 10000
+
+
+class Collate:
+    """Collates samples, then applies transform to the batch. Runs in the workers."""
+
+    def __init__(self, collate_fn=None, transform=None):
+        self.collate_fn = collate_fn or default_collate
+        self.transform = transform
+
+    def __call__(self, samples):
+        batch = self.collate_fn(samples)
+        return batch if self.transform is None else self.transform(batch)
+
+
+class TransformedLoader:
+    """Applies transform to each batch of an iterable that cannot do so itself."""
+
+    def __init__(self, loader, transform):
+        self.loader = loader
+        self.transform = transform
+
+    def __iter__(self):
+        return map(self.transform, self.loader)
+
+
+class StreamingLoader(DataLoader):
+    """Tells the dataset which epoch it is, or it would repeat the same order.
+
+    Lightning only does this for samplers, which streaming datasets do not have.
+    """
+
+    epoch = 0
+
+    def __iter__(self):
+        dataset: Any = self.dataset
+        if hasattr(dataset, "set_epoch"):
+            dataset.set_epoch(self.epoch)
+        self.epoch += 1
+        return super().__iter__()
+
+
+def is_huggingface(dataset, *names):
+    # it can only be one if the library has been imported already
+    module = sys.modules.get("datasets")
+    return module is not None and isinstance(
+        dataset, tuple(getattr(module, name) for name in names)
+    )
+
+
+def make_loader(
+    dataset,
+    *,
+    train=False,
+    transform=None,
+    epoch=0,
+    rank=0,
+    world_size=1,
+    **options: Any,
+):
+    """Turn any supported dataset into something that can be iterated for batches.
+
+    options are arguments of DataLoader, or of iter_torch_batches for ray datasets.
+    Streaming datasets also take shuffle_buffer, the number of samples to shuffle among.
+    """
+    if isinstance(dataset, DataLoader):
+        if transform is not None:
+            raise ValueError("transform cannot be added to a finished DataLoader.")
+        return dataset
+    if hasattr(dataset, "iter_torch_batches"):
+        loader = dataset.iter_torch_batches(**options)
+        return loader if transform is None else TransformedLoader(loader, transform)
+    if is_huggingface(dataset, "DatasetDict", "IterableDatasetDict"):
+        raise ValueError(f"pick one split of the dataset out of {list(dataset)}.")
+
+    streaming = isinstance(dataset, IterableDataset)
+    if is_huggingface(dataset, "Dataset"):
+        if dataset.format["type"] is None:
+            # images are PIL objects otherwise, which cannot be batched
+            dataset = dataset.with_format("torch")
+    elif is_huggingface(dataset, "IterableDataset"):
+        streaming = True
+        if dataset._formatting is None:
+            dataset = dataset.with_format("torch")
+        shuffle_buffer = options.pop("shuffle_buffer", SHUFFLE_BUFFER)
+        if options.pop("shuffle", train):
+            # same seed on every rank, so that they get different samples
+            seed = torch.initial_seed() % 2**31
+            dataset = dataset.shuffle(seed=seed, buffer_size=shuffle_buffer)
+        if world_size > 1:
+            from datasets.distributed import split_dataset_by_node
+
+            dataset = split_dataset_by_node(dataset, rank=rank, world_size=world_size)
+
+    options["collate_fn"] = Collate(options.get("collate_fn"), transform)
+    if streaming:
+        loader = StreamingLoader(dataset, **options)
+        loader.epoch = epoch
+        return loader
+    options.setdefault("shuffle", train)
+    return DataLoader(dataset, **options)
 
 
 class DataModule(L.LightningDataModule):
-    """train_dataset can be a list with one dataset for each training phase, see
+    """
+    train and val are Hugging Face datasets (also streaming), PyTorch datasets, ray
+    datasets or a finished DataLoader. Training data is shuffled, except for ray where it
+    needs local_shuffle_buffer_size. transform is applied to each batch.
+
+    Other arguments such as batch_size are passed on to the loader. train_dataloader and
+    val_dataloader are for arguments that differ between the two.
+
+    train can be a list with one dataset for each training phase, see
     SwitchDataLoaderScheduler. Switching phase only takes effect with
     reload_dataloaders_every_n_epochs=1 in the trainer.
     """
 
     def __init__(
-        self, train_dataloader, val_dataloader, train_dataset, val_dataset, safe=False
+        self,
+        train_dataloader=None,
+        val_dataloader=None,
+        train_dataset=None,
+        val_dataset=None,
+        *,
+        train=None,
+        val=None,
+        transform=None,
+        **options: Any,
     ):
         super().__init__()
-        if isinstance(train_dataset, (list, tuple, ListConfig)):
-            self.train_datasets = list(train_dataset)
+        options.pop("safe", None)  # never had an effect, but is in older configs
+        if (train is None) == (train_dataset is None):
+            raise ValueError(
+                "set the training data with either train or train_dataset."
+            )
+        if val is not None and val_dataset is not None:
+            raise ValueError("val and val_dataset are the same, use one of them.")
+        train = train_dataset if train is None else train
+        if isinstance(train, (list, tuple, ListConfig)):
+            self.train_datasets = list(train)
         else:
-            self.train_datasets = [train_dataset]
+            self.train_datasets = [train]
         self.train_dataset = self.train_datasets[0]
-        self.val_dataset = val_dataset
-        self.train_dataloader_internal = train_dataloader
-        self.val_dataloader_internal = val_dataloader
+        self.val_dataset = val_dataset if val is None else val
+        self.transform = transform
+        self.train_options = options | dict(train_dataloader or {})
+        self.val_options = options | dict(val_dataloader or {})
 
     def set_phase(self, stageindex):
         if stageindex >= len(self.train_datasets):
@@ -30,8 +163,23 @@ class DataModule(L.LightningDataModule):
             return
         self.train_dataset = self.train_datasets[stageindex]
 
+    def make_loader(self, dataset, options, train):
+        trainer = self.trainer
+        progress = {}
+        if trainer is not None:
+            progress = {
+                "epoch": trainer.current_epoch,
+                "rank": trainer.global_rank,
+                "world_size": trainer.world_size,
+            }
+        return make_loader(
+            dataset, train=train, transform=self.transform, **progress, **options
+        )
+
     def train_dataloader(self):
-        return self.train_dataset.iter_torch_batches(**self.train_dataloader_internal)
+        return self.make_loader(self.train_dataset, self.train_options, True)
 
     def val_dataloader(self):
-        return self.val_dataset.iter_torch_batches(**self.val_dataloader_internal)
+        if self.val_dataset is None:
+            return []
+        return self.make_loader(self.val_dataset, self.val_options, False)

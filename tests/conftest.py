@@ -152,7 +152,7 @@ def fit(tmp_path):
         trainer: Any = L.Trainer(**(config | trainer_kwargs))
         trainer.callbacks.extend([*callbacks, reporter])
         if datamodule is not None:
-            trainer.fit(module, datamodule=datamodule)
+            trainer.fit(module, datamodule=datamodule, ckpt_path=ckpt_path)
             return trainer
         loader = torch.utils.data.DataLoader(ToyDataset(), batch_size=2)
         trainer.fit(module, loader, loader if val else None, ckpt_path=ckpt_path)
