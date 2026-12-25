@@ -83,7 +83,8 @@ class DynamicWarmerScheduler(Callback):
 
     # ty: ignore[lost-keyword-for-regular-parameter]
     def on_load_checkpoint(self, trainer, pl_module, callback_state):
-        val = callback_state.get(f"warmer/{self.attribute}", self.init_value)["val"]
+        state = callback_state.get(f"warmer/{self.attribute}", {})
+        val = state.get("val", self.init_value)
         setattr(pl_module, self.attribute, val)
 
     def on_save_checkpoint(

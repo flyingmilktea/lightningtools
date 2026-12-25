@@ -4,6 +4,7 @@ import pytest
 import torch
 from conftest import ToyModule
 
+from lightningtools.scheduler import DynamicWarmerScheduler
 from lightningtools.utils import NoamLR
 
 
@@ -66,3 +67,22 @@ def test_resume_with_noam_lr(fit, tmp_path):
     scheduler: Any = resumed.lr_scheduler_configs[0].scheduler
     assert scheduler.last_epoch == 40
     assert scheduler.optimizer is resumed.optimizers[0]
+
+
+def make_warmer(attribute) -> Any:
+    return DynamicWarmerScheduler(
+        attribute,
+        monitor="loss",
+        increase_rate=2,
+        decay_rate=0.5,
+        threshold=1,
+        init_value=0.1,
+    )
+
+
+def test_warmer_falls_back_to_init_value():
+    module: Any = torch.nn.Module()
+
+    make_warmer("weight").on_load_checkpoint(None, module, {})
+
+    assert module.weight == 0.1
