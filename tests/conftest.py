@@ -127,7 +127,14 @@ def clean_reporter():
 def fit(tmp_path):
     """Run 20 training batches per epoch, optionally followed by validation."""
 
-    def _fit(module, val=False, ckpt_path=None, callbacks=(), **trainer_kwargs):
+    def _fit(
+        module,
+        val=False,
+        datamodule=None,
+        ckpt_path=None,
+        callbacks=(),
+        **trainer_kwargs,
+    ):
         config: dict[str, Any] = {
             "accelerator": "cpu",
             "max_epochs": 1,
@@ -140,6 +147,9 @@ def fit(tmp_path):
         }
         trainer: Any = L.Trainer(**(config | trainer_kwargs))
         trainer.callbacks.extend([*callbacks, reporter])
+        if datamodule is not None:
+            trainer.fit(module, datamodule=datamodule)
+            return trainer
         loader = torch.utils.data.DataLoader(ToyDataset(), batch_size=2)
         trainer.fit(module, loader, loader if val else None, ckpt_path=ckpt_path)
         return trainer
