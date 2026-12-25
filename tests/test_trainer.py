@@ -28,6 +28,14 @@ def test_fit_updates_every_optimizer(fit, names):
     assert "valid/loss" in trainer.callback_metrics
 
 
+def test_gradients_are_freed_between_steps(fit):
+    class Check(ToyModule):
+        def on_train_batch_end(self, *args, **kwargs):
+            assert all(p.grad is None for p in self.parameters())
+
+    assert fit(Check()).global_step == 20
+
+
 def test_resume_from_checkpoint(fit, tmp_path):
     trainer = fit(ToyModule())
     trainer.save_checkpoint(tmp_path / "last.ckpt")

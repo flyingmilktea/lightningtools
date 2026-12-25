@@ -250,6 +250,8 @@ class BaseLightningModule(L.LightningModule):
                     gradient_clip_algorithm="norm",
                 )
                 opt.step()
+                # free the memory until the next backward
+                opt.zero_grad()
                 self.step_lr_schedulers(
                     "step", self.count_turns(batch_idx, optimizer_idx), opt.optimizer
                 )
