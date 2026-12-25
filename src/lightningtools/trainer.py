@@ -14,6 +14,7 @@ from hydra.utils import instantiate
 from lightning.pytorch.callbacks import RichModelSummary
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
+from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import reporter
 from lightningtools.utils import build_loss, build_module_pipeline, detach_any
@@ -95,6 +96,9 @@ class BaseLightningModule(L.LightningModule):
             gradient_clip_algorithm="norm",
         )
         opt.step()
+        self.step_lr_schedulers(
+            "step", batch_idx // len(self.optimizer_idx_map), opt.optimizer
+        )
 
         loss_dict["loss"] = total_loss
         if not total_loss.requires_grad:
@@ -112,6 +116,23 @@ class BaseLightningModule(L.LightningModule):
             "model_output": model_output,
             "loss": total_loss,
         }
+
+    def on_train_epoch_end(self):
+        self.step_lr_schedulers("epoch", self.current_epoch)
+
+    def step_lr_schedulers(self, interval, current_idx, optimizer=None):
+        """Lightning leaves schedulers to the user under manual optimization.
+        Follows the interval and frequency set in configure_optimizers. ReduceLROnPlateau
+        has to be stepped by the subclass, since lightning discards its monitor.
+        """
+        for config in self.trainer.lr_scheduler_configs:
+            if config.interval != interval or (current_idx + 1) % config.frequency:
+                continue
+            if optimizer is not None and config.scheduler.optimizer is not optimizer:
+                continue
+            if isinstance(config.scheduler, ReduceLROnPlateau):
+                continue
+            self.lr_scheduler_step(config.scheduler, None)
 
     def validation_step(self, batch, batch_idx):
         model_output = self.pipelines[self.optimizer_idx_map[0]](
