@@ -120,10 +120,11 @@ class ToyDataset(torch.utils.data.Dataset):
 
 @pytest.fixture(autouse=True)
 def clean_reporter():
-    """The reporter is a process wide singleton, do not leak it between tests."""
+    """Registered functions and warnings last for the whole process."""
     reporter.__init__()
     reporter.register("media", lambda *args, **kwargs: "media")
     yield
+    assert reporter.active is None
     reporter.__init__()
 
 
@@ -150,7 +151,7 @@ def fit(tmp_path):
             "default_root_dir": tmp_path,
         }
         trainer: Any = L.Trainer(**(config | trainer_kwargs))
-        trainer.callbacks.extend([*callbacks, reporter])
+        trainer.callbacks.extend(callbacks)
         if datamodule is not None:
             trainer.fit(module, datamodule=datamodule, ckpt_path=ckpt_path)
             return trainer

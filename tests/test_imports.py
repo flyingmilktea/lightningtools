@@ -28,7 +28,8 @@ def test_trainer_import_has_no_side_effects():
 
 
 @pytest.mark.parametrize(
-    "module", ["lightningtools.runtime", "lightningtools.samplers"]
+    "module",
+    ["lightningtools.runtime", "lightningtools.samplers", "lightningtools._reporter"],
 )
 def test_deployment_does_not_need_training_libraries(module):
     assert modules_loaded_by(module) == "[]"

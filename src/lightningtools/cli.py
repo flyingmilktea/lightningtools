@@ -14,7 +14,7 @@ import torch
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 
-from lightningtools import reporter
+from lightningtools import ReporterCallback
 from lightningtools.trainer import load_pretrained_module
 
 
@@ -72,7 +72,8 @@ def main(cfg: DictConfig):
         dm = instantiate(cfg.data_module.data_module)
         # Trainer mutates its callbacks list, which hydra>=1.4 passes read-only
         trainer = instantiate(cfg.trainer, _convert_="partial")
-    trainer.callbacks.append(reporter)
+    # modules that override configure_callbacks may not add it, others replace this one
+    trainer.callbacks.append(ReporterCallback())
 
     if cfg.load_optimizer or cfg.last_ckpt is None:
         lightning_module = instantiate(cfg.lightning_module)

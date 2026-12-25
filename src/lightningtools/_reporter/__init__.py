@@ -1,174 +1,256 @@
+"""Report values from anywhere in model code. Only depends on torch.
+
+`from lightningtools import reporter` is the same object everywhere. It forwards to the
+active run, which knows the current step and where to write. Without an active run, such as
+in deployment, reporting does nothing.
+"""
+
+import sys
+import warnings
+from contextlib import contextmanager
 from typing import Any
 
-import lightning as L
-import toolz
 import torch
-from lightning.pytorch.utilities import rank_zero_only
 
 
-class Reporter(L.Callback):
+class Writer:
+    """Where a run writes to. Subclass this to support another logger."""
+
+    # True if scalars are written on every step and in validation as they are, because the
+    # logger decides when to log and averages by itself
+    handles_scalars = False
+
+    def write_scalars(self, values, step, **options):
+        raise NotImplementedError
+
+    def write_media(self, name, value, step):
+        raise NotImplementedError
+
+
+class WandbWriter(Writer):
+    """Writes to the given wandb run, or the one started last."""
+
+    def __init__(self, run=None):
+        self.run = run
+
+    def log(self, values, step):
+        import wandb
+
+        run = self.run or wandb.run
+        if run is None:
+            raise RuntimeError("call wandb.init() before reporting.")
+        run.log(values, step=step)
+
+    def write_scalars(self, values, step, **options):
+        self.log(values, step)
+
+    def write_media(self, name, value, step):
+        self.log({name: value}, step)
+
+
+class Run:
+    """State of the reporter during one training, validation or test run."""
+
+    def __init__(self, writer, write_fns, log_every=50, turns=1):
+        self.writer = writer
+        self.write_fns = write_fns
+        self.log_every = log_every
+        # number of consecutive steps to log, more than 1 if optimizers take turns
+        self.turns = turns
+        self.step = 0
+        self.stage: str | None = None
+        self.first_batch = True
+        self.delayed: dict[str, dict[str, Any]] = {}
+        self.totals: dict[str, tuple[Any, int]] = {}
+
+    def set_step(self, step, stage="train"):
+        """Call before each batch. In other stages than train, step is the training step
+        reached so far, scalars are averaged, and media is only logged for the first batch.
+        """
+        self.flush_delayed()
+        self.first_batch = stage != self.stage
+        if self.first_batch:
+            self.flush_averages()
+        self.step = step
+        self.stage = stage
+
+    @property
+    def prefix(self):
+        return "" if self.stage == "train" else f"{self.stage}_"
+
+    def is_log_step(self):
+        if self.stage != "train":
+            return self.first_batch
+        return self.step % self.log_every < self.turns
+
+    def scalars(self, values, **options):
+        if self.stage is None:
+            return
+        if self.writer.handles_scalars:
+            self.writer.write_scalars(values, self.step, **options)
+        elif self.stage != "train":
+            for name, value in values.items():
+                total, count = self.totals.get(self.prefix + name, (0, 0))
+                self.totals[self.prefix + name] = (total + to_number(value), count + 1)
+        elif self.is_log_step():
+            values = {name: to_number(value) for name, value in values.items()}
+            self.writer.write_scalars(values, self.step, **options)
+
+    def media(self, name, tag, args, kwargs):
+        if self.stage is not None and self.is_log_step():
+            self.write_media(name, tag, args, kwargs)
+
+    def write_media(self, name, tag, args, kwargs):
+        value = self.write_fns[tag](*to_cpu(args), **to_cpu(kwargs))
+        self.writer.write_media(self.prefix + name, value, self.step)
+
+    def delay(self, name, tag, reducer, kwargs):
+        if self.stage is None or not self.is_log_step():
+            return
+        stored = self.delayed.setdefault(name, {"tag": tag, "kwargs": {}})
+        if stored["tag"] != tag:
+            raise ValueError(
+                f"{name} was reported with tag {stored['tag']} before, not {tag}."
+            )
+        for k, v in kwargs.items():
+            if reducer is not None and k in reducer and k in stored["kwargs"]:
+                v = reducer[k](stored["kwargs"][k], v)
+            stored["kwargs"][k] = v
+
+    @torch.no_grad()
+    def flush_delayed(self):
+        # was already filtered when stored
+        delayed, self.delayed = self.delayed, {}
+        for name, stored in delayed.items():
+            if stored["tag"] in self.write_fns:
+                self.write_media(name, stored["tag"], (), stored["kwargs"])
+            else:
+                self.scalars({name: take_scalar(name, stored["tag"], stored["kwargs"])})
+
+    def flush_averages(self):
+        if self.totals:
+            averages = {k: total / count for k, (total, count) in self.totals.items()}
+            self.totals = {}
+            self.writer.write_scalars(averages, self.step)
+
+    def close(self):
+        self.flush_delayed()
+        self.flush_averages()
+
+
+class Reporter:
+    """Media is anything reported with a tag that has a function registered, which turns
+    the reported arguments into something the logger accepts. All others are scalars.
+    """
+
     def __init__(self):
         self.write_fns = {}
-        self.trainer: Any = None
-        self.pl_module: Any = None
-        self.logging_disabled = False
-        self.stage = None
-        self.val_first_batch = False
-        self.delayed_report_storage = {}
-
-    def on_fit_start(self, trainer, pl_module):
-        self.trainer = trainer
-        self.pl_module = pl_module
+        self.active: Run | None = None
+        self.paused = False
+        self.warned = False
 
     def register(self, tag, fn):
         self.write_fns[tag] = fn
 
     def register_dict(self, fns):
-        for tag, fn in fns.items():
-            self.write_fns[tag] = fn
+        self.write_fns.update(fns)
+
+    @contextmanager
+    def run(self, writer, log_every=50, turns=1):
+        """Activate the reporter for a training loop. Lightning uses ReporterCallback."""
+        previous = self.active
+        run = Run(writer, self.write_fns, log_every, turns)
+        self.active = run
+        try:
+            yield run
+            run.close()
+        finally:
+            self.active = previous
+
+    @contextmanager
+    def pause(self):
+        previous, self.paused = self.paused, True
+        try:
+            yield
+        finally:
+            self.paused = previous
+
+    def current_run(self) -> Run | None:
+        if self.paused:
+            return None
+        if self.active is None:
+            self.warn_if_training()
+        return self.active
+
+    def warn_if_training(self):
+        # deployment has no run either, but no gradients
+        lightning = sys.modules.get("lightning.pytorch")
+        if self.warned or lightning is None or not torch.is_grad_enabled():
+            return
+        self.warned = True
+        warnings.warn(
+            "nothing is reported, since no run is active. When training with lightning, "
+            "add lightningtools.ReporterCallback() to the callbacks of the trainer.",
+            stacklevel=4,
+        )
+
+    @torch.no_grad()
+    def write(self, run, name, tag, args, kwargs):
+        if tag in self.write_fns:
+            run.media(name, tag, args, kwargs)
+        elif args:
+            run.scalars({name: args[0]}, **kwargs)
+        else:
+            run.scalars({name: take_scalar(name, tag, kwargs)}, **kwargs)
+
+    def report(self, name, *args, tag=None, **kwargs):
+        if (run := self.current_run()) is not None:
+            self.write(run, name, tag, args, dict(kwargs))
+
+    def report_dict(self, kwargs_dict, *, tag=None):
+        """A dict from names to scalars, or to keyword arguments for media."""
+        if (run := self.current_run()) is None:
+            return
+        if tag not in self.write_fns:
+            run.scalars(kwargs_dict)
+            return
+        for name, kwargs in kwargs_dict.items():
+            self.write(run, name, tag, (), kwargs)
 
     @torch.no_grad()
     def delayed_report(self, name, tag=None, reducer=None, **kwargs):
-        if self.skip_log(tag) or not self.is_log_step():
-            return
-        if name in self.delayed_report_storage:
-            assert self.delayed_report_storage[name]["tag"] == tag
-            if reducer is not None:
-                reduced_kwargs = {}
-                old_kwargs = self.delayed_report_storage[name]
-                for k, v in kwargs.items():
-                    if k not in old_kwargs or k not in reducer:
-                        reduced_kwargs[k] = v
-                    else:
-                        reduced_kwargs[k] = reducer[k](old_kwargs[k], v)
-                self.delayed_report_storage[name] = old_kwargs | reduced_kwargs
-            else:
-                self.delayed_report_storage[name] |= kwargs
-        else:
-            self.delayed_report_storage[name] = {"tag": tag, **kwargs}
+        """Collect arguments under the same name until the end of the batch. reducer maps
+        arguments to functions that combine the old and new value, others are replaced.
+        """
+        if (run := self.current_run()) is not None:
+            run.delay(name, tag, reducer, kwargs)
 
-    @torch.no_grad()
-    def flush_delayed_report(self):
-        for name, storage in self.delayed_report_storage.items():
-            # already filtered when stored, global_step has advanced since then
-            self.write(name, **storage)
-        self.delayed_report_storage.clear()
-
-    @torch.no_grad()
-    def report(self, name, *args, tag=None, **kwargs):
-        # TODO: solve logged multiple times for multiple optimizer_idx
-        if self.skip_log(tag):
-            return
-        if tag in self.write_fns and not self.is_log_step():
-            return
-        self.write(name, *args, tag=tag, **kwargs)
-
-    def write(self, name, *args, tag=None, **kwargs):
-        args = list(recursive_map(clean_data_type, args))
-        kwargs = recursive_valmap(clean_data_type, kwargs)
-        if tag not in self.write_fns:
-            self.pl_module.log(
-                name,
-                *args,
-                **kwargs,
-                sync_dist=True,
-                on_step=self.stage != "val",
-                on_epoch=self.stage == "val",
+    def __getattr__(self, name):
+        if name.startswith("on_") or name in ("setup", "teardown", "state_key"):
+            raise AttributeError(
+                "reporter is not a lightning callback anymore, use "
+                "lightningtools.ReporterCallback() in the callbacks of the trainer."
             )
-        else:
-            self.log_media_to_wandb(name, *args, tag=tag, **kwargs)
+        raise AttributeError(f"reporter has no attribute {name}")
 
-    @torch.no_grad()
-    def report_dict(self, kwargs_dict, *, tag=None):
-        if self.skip_log(tag):
-            return
-        if tag not in self.write_fns:
-            self.pl_module.log_dict(
-                kwargs_dict,
-                sync_dist=True,
-                on_step=self.stage != "val",
-                on_epoch=self.stage == "val",
-            )
-        elif self.is_log_step():
-            for name, kwargs in kwargs_dict.items():
-                kwargs = toolz.valmap(clean_data_type, kwargs)
-                self.log_media_to_wandb(name, tag=tag, **kwargs)
 
-    def is_log_step(self):
-        if self.stage == "val":
-            return True
-        # optimizers take turns on each step, log a full turn to cover all of them
-        # other lightning modules do not have optimizer_idx_map
-        num_optimizers = len(getattr(self.pl_module, "optimizer_idx_map", [None]))
-        step_in_interval = self.trainer.global_step % self.trainer.log_every_n_steps
-        return step_in_interval < num_optimizers
-
-    def skip_log(self, tag):
-        if self.pl_module is None:
-            return True
-        if self.logging_disabled:
-            return True
-        return (
-            self.stage == "val" and not self.val_first_batch and tag in self.write_fns
+def take_scalar(name, tag, kwargs):
+    if "value" not in kwargs:
+        raise ValueError(
+            f"{name} has no value. For media, register a function for tag {tag!r} first."
         )
-
-    @rank_zero_only
-    def log_media_to_wandb(self, name, *args, tag, **kwargs):
-        if not self.trainer.is_global_zero:
-            return
-        if self.stage == "val":
-            name = f"val_{name}"
-        self.pl_module.logger.experiment.log(
-            {name: self.write_fns[tag](*args, **kwargs)},
-            step=self.trainer.global_step,
-            commit=False,
-        )
-
-    def on_sanity_check_start(self, *args, **kwargs):
-        self.logging_disabled = True
-
-    def on_sanity_check_end(self, *args, **kwargs):
-        self.logging_disabled = False
-
-    def on_validation_epoch_start(self, *args, **kwargs):
-        self.stage = "val"
-        self.val_first_batch = True
-
-    def on_train_batch_start(self, *args, **kwargs):
-        self.stage = "train"
-        self.logging_disabled = False
-
-    def on_train_batch_end(self, *args, **kwargs):
-        self.flush_delayed_report()
-
-    def on_validation_batch_end(self, *args, **kwargs):
-        self.val_first_batch = False
-        self.flush_delayed_report()
+    return kwargs.pop("value")
 
 
-def clean_data_type(data):
+def to_number(value):
+    return value.detach().float().mean().item() if torch.is_tensor(value) else value
+
+
+def to_cpu(data):
     if isinstance(data, torch.Tensor):
-        data = data.detach().cpu()
+        return data.detach().cpu()
+    if type(data) in (list, tuple):
+        return type(data)(map(to_cpu, data))
+    if type(data) is dict:
+        return {k: to_cpu(v) for k, v in data.items()}
     return data
-
-
-def recursive_map(func, seq):
-    for item in seq:
-        if type(item) in [list, tuple]:
-            yield type(item)(recursive_map(func, item))
-        elif type(item) in [dict]:
-            yield type(item)(recursive_valmap(func, item))
-        else:
-            yield func(item)
-
-
-def recursive_valmap(func, seq):
-    ret = {}
-    for k, item in seq.items():
-        if type(item) in [list, tuple]:
-            ret[k] = type(item)(recursive_map(func, item))
-        elif type(item) in [dict]:
-            ret[k] = type(item)(recursive_valmap(func, item))
-        else:
-            ret[k] = func(item)
-    return ret

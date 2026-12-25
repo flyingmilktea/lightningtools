@@ -10,7 +10,7 @@ from loguru import logger
 from omegaconf import OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
-from lightningtools import reporter
+from lightningtools import ReporterCallback, reporter
 from lightningtools.simple import expand_simple_config
 from lightningtools.utils import build_loss, build_module_pipeline, detach_any
 
@@ -211,13 +211,9 @@ class BaseLightningModule(L.LightningModule):
             first_data = {
                 k: v[:1] if isinstance(v, torch.Tensor) else v for k, v in batch.items()
             }
-            logging_disabled = reporter.logging_disabled
             try:
-                reporter.logging_disabled = True
-                try:
+                with reporter.pause():
                     model_inference_output = self.forward(first_data)
-                finally:
-                    reporter.logging_disabled = logging_disabled
                 if model_inference_output is not None:
                     self.log_eval(  # ty: ignore
                         batch, model_output, model_inference_output
@@ -235,7 +231,7 @@ class BaseLightningModule(L.LightningModule):
         }
 
     def configure_callbacks(self):
-        return [RichModelSummary(max_depth=4)]
+        return [RichModelSummary(max_depth=4), ReporterCallback()]
 
 
 def load_pretrained_module(cfg, strict=False):
