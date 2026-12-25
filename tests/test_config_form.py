@@ -1,0 +1,286 @@
+"""Every use case in one form of the config, with the project in tests/project."""
+
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from hydra import compose, initialize_config_dir
+from lightning.pytorch.callbacks import ModelCheckpoint
+from loguru import logger
+
+from lightningtools.cli import adapt_override, build_data, check_config
+from lightningtools.export import export_pipeline
+from lightningtools.runtime import load
+from lightningtools.trainer import BaseLightningModule, build_module
+
+PROJECT = Path(__file__).parent / "project"
+
+
+@pytest.fixture
+def load_config(monkeypatch):
+    monkeypatch.syspath_prepend(PROJECT)
+
+    def _load_config(name, *overrides):
+        with initialize_config_dir(str(PROJECT / "configs"), version_base="1.3"):
+            return compose(name, list(overrides))
+
+    return _load_config
+
+
+def train(fit, cfg, **kwargs):
+    torch.manual_seed(0)
+    module: Any = build_module(cfg)
+    trainer = fit(module, datamodule=build_data(cfg), log_every_n_steps=1, **kwargs)
+    return module, trainer
+
+
+# names of metrics besides the total, and output of inference
+CASES = {
+    "classifier": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
+    "scheduler": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
+    "chain": ({"main/mse"}, "reconstruction", (3, 4)),
+    "flow": ({"main/mse"}, "sample", (3, 4)),
+    "ar": ({"main/ce"}, "sample", (3, 11)),
+    "gan": ({"g/adv", "d/adv"}, "fake", (3, 4)),
+    "vocoder": ({"main/mel"}, "fake", (3, 4)),
+}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_use_case_trains_and_exports(fit, load_config, tmp_path, name):
+    metrics, output, shape = CASES[name]
+    first, _ = train(fit, load_config(name), max_epochs=0)
+
+    module, trainer = train(fit, load_config(name), max_epochs=3)
+
+    logged = set(trainer.callback_metrics)
+    assert {f"train_{x}" for x in metrics} <= logged
+    assert "valid/loss" in logged
+    changed = [
+        k for k, v in first.state_dict().items() if not v.equal(module.state_dict()[k])
+    ]
+    assert changed == list(module.state_dict())
+
+    data = build_data(load_config(name)).val_dataset
+    batch = torch.utils.data.default_collate([data[i] for i in range(3)])
+    batch = {
+        "prompt" if k == "tokens" and name == "ar" else k: v for k, v in batch.items()
+    }
+    with torch.no_grad():
+        expected = module(batch)[output]
+    assert expected.shape == shape
+    dynamic = {"tokens": [0, 1]}
+    export_pipeline(module, batch, tmp_path / "deploy", dynamic)
+    torch.testing.assert_close(load(tmp_path / "deploy")(**batch)[output], expected)
+
+
+def test_classifier_learns(fit, load_config):
+    _, trainer = train(fit, load_config("classifier"), max_epochs=5)
+
+    assert trainer.callback_metrics["valid/accuracy"] > 0.95
+
+
+def test_scheduler_from_config(fit, load_config):
+    _, trainer = train(fit, load_config("scheduler"))
+
+    (config,) = trainer.lr_scheduler_configs
+    assert config.interval == "step"
+    assert config.scheduler.last_epoch == 8
+
+
+def test_optimizers_only_train_their_own_params(fit, load_config):
+    _, trainer = train(fit, load_config("gan"))
+
+    # 8 batches in turns, each optimizer has a weight and a bias
+    assert trainer.global_step == 8
+    assert [len(x.param_groups[0]["params"]) for x in trainer.optimizers] == [2, 2]
+
+
+def test_repeat_gives_an_optimizer_more_turns(fit, load_config):
+    cfg = load_config("gan", "+optimizers.d.repeat=3")
+    module, _ = train(fit, cfg)
+
+    assert module.optimizer_idx_map == ["g", "d", "d", "d"]
+    steps = [
+        next(iter(optimizer.state.values()))["step"].item()
+        for optimizer in module.trainer.optimizers
+    ]
+    assert steps == [2, 6]
+
+
+def test_same_batch_runs_every_optimizer_on_it(fit, load_config):
+    module, trainer = train(fit, load_config("gan", "+same_batch=true"))
+
+    assert trainer.global_step == 16
+    batch = next(iter(trainer.datamodule.val_dataloader()))
+    result = module.training_step(batch, 0)
+    assert set(result["loss_dict"]) == {"g/adv", "g/loss", "d/adv", "d/loss"}
+
+
+def test_schedulers_count_their_own_turns(load_config):
+    module = build_module(load_config("gan", "+optimizers.d.repeat=2"))
+
+    assert [module.count_turns(i, i % 3) for i in range(6)] == [0, 0, 1, 1, 2, 3]
+    module.same_batch = True
+    assert [module.count_turns(1, i) for i in range(3)] == [1, 2, 3]
+
+
+def test_stage_changes_only_what_it_sets(load_config):
+    module = build_module(load_config("classifier", "stage=finetune"))
+
+    (config,) = module.configure_optimizers()
+    assert config["optimizer"].defaults["lr"] == 1e-5
+    assert isinstance(config["optimizer"], torch.optim.AdamW)
+
+
+def test_null_removes_an_optimizer_and_a_loss(load_config):
+    module = build_module(
+        load_config("vocoder", "stage=adversarial", "optimizers.g.loss.adv=null")
+    )
+    assert module.optimizer_idx_map == ["g", "d"]
+    assert [x.call.name for x in module.losses["g"].losses] == ["loss_g mel"]
+
+    module = build_module(
+        load_config("vocoder", "stage=adversarial", "optimizers.d=null")
+    )
+    assert module.optimizer_idx_map == ["g"]
+
+
+def run(name, path, *overrides):
+    # the installed script, which does not look for files in the current folder by itself
+    script = Path(sys.executable).parent / "lightning_trainer"
+    result = subprocess.run(
+        [script, "--config-name", name, f"hydra.run.dir={path}", *overrides],
+        check=False,
+        cwd=PROJECT,
+        timeout=120,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr[-3000:]
+    return result.stderr + result.stdout
+
+
+def test_two_stages_from_the_command_line(tmp_path):
+    """The path has a = in it, and the config has no last_ckpt or load_optimizer."""
+    log = run("vocoder", tmp_path / "first")
+    assert f"checkpoint: {tmp_path}/first/last.ckpt" in log
+    assert (tmp_path / "first" / "metrics.csv").exists()
+    (tmp_path / "first").rename(tmp_path / "stage=1")
+
+    log = run(
+        "vocoder",
+        tmp_path / "second",
+        "stage=adversarial",
+        f"last_ckpt={tmp_path}/stage=1/last.ckpt",
+    )
+
+    assert "loaded 2 of 4 weights" in log
+    assert "discriminator.linear.weight" in log
+    metrics = (tmp_path / "second" / "metrics.csv").read_text().splitlines()[0]
+    assert {"train_g/mel", "train_g/adv", "train_d/adv"} <= set(metrics.split(","))
+
+
+@pytest.mark.parametrize(
+    ("argument", "expected"),
+    [
+        ("last_ckpt=a/epoch=2.ckpt", "++last_ckpt=a/epoch\\=2.ckpt"),
+        ("last_ckpt='a=b.ckpt'", "++last_ckpt='a=b.ckpt'"),
+        ("trainer.max_epochs=3", "++trainer.max_epochs=3"),
+        ("export.dir=deploy", "++export.dir=deploy"),
+        # these can be config groups
+        ("trainer=gpu", "trainer=gpu"),
+        ("stage=finetune", "stage=finetune"),
+        ("model.lr=1", "model.lr=1"),
+    ],
+)
+def test_adapt_override(argument, expected):
+    assert adapt_override(argument) == expected
+
+
+def test_everything_missing_is_listed_at_once(load_config):
+    with pytest.raises(ValueError, match="no `model`.* and no `data`"):
+        check_config(load_config("classifier", "~model", "~data"))
+
+
+def make_module(**overrides) -> Any:
+    layer = torch.nn.Linear(4, 4)
+    config: dict[str, Any] = {
+        "model": {"a": layer, "b": torch.nn.Linear(4, 4)},
+        "pipeline": [
+            {"module": "a", "inputs": {"input": "x"}, "output": "y"},
+            {"module": "b", "inputs": {"input": "y"}, "output": "z"},
+        ],
+        "loss": {"l": lambda z: z.mean()},
+    }
+    return BaseLightningModule(**(config | overrides))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({"loss": None}, "`loss` is missing"),
+        ({"pipeline": None}, "`pipeline` is missing"),
+        ({"output": "y"}, "belong to the items of `pipeline`"),
+        ({"pipeline": [{"module": "c"}]}, r"c in a pipeline is not one of"),
+        ({"pipeline": [{"output": "y"}]}, "needs `module` or `fn`"),
+        ({"model": {"a": 1}}, r"check \['a'\]"),
+        ({"model": {"trainer": torch.nn.Identity()}}, "a in a pipeline"),
+        ({"metrics": {"l": lambda z: z.mean()}}, "both a loss and a metric"),
+        ({"optimizers": {"g": {}}}, "cannot be combined with `optimizers`"),
+        ({"loss": {"l": torch.nn.MSELoss}}, "is not a function"),
+        (
+            {
+                "pipeline": None,
+                "loss": None,
+                "optimizers": {
+                    name: {
+                        "pipeline": [{"module": "a"}],
+                        "loss": {"l": lambda z: z},
+                        "params": params,
+                    }
+                    for name, params in (("g", ["a"]), ("d", ["typo"]))
+                },
+            },
+            r"\['typo'\] in params of d",
+        ),
+    ],
+)
+def test_mistakes_are_explained(overrides, error):
+    with pytest.raises(ValueError, match=error):
+        make_module(**overrides)
+
+
+def test_module_name_used_by_lightning_is_rejected():
+    with pytest.raises(ValueError, match="trainer is used by lightning"):
+        make_module(
+            model={"trainer": torch.nn.Identity()},
+            pipeline=[{"module": "trainer", "output": "z"}],
+        )
+
+
+def test_untrained_module_is_reported(caplog):
+    messages = []
+    handler = logger.add(messages.append, format="{message}")
+    item = {"pipeline": [{"module": "a"}], "loss": {"l": lambda z: z}, "params": ["a"]}
+
+    make_module(pipeline=None, loss=None, optimizers={"g": item})
+    logger.remove(handler)
+
+    assert messages == ["b is not trained, it is not in params of any optimizer.\n"]
+
+
+def test_missing_optimizer_is_explained():
+    with pytest.raises(ValueError, match=r"no optimizer is set for \['main'\]"):
+        make_module().configure_optimizers()
+
+
+def test_default_checkpoint_has_a_fixed_name(tmp_path):
+    assert (
+        ModelCheckpoint(tmp_path, "last")
+        .format_checkpoint_name({})
+        .endswith("last.ckpt")
+    )

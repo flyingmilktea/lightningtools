@@ -23,7 +23,7 @@ def test_mnist_model_trains_on_one_batch(monkeypatch):
     }
 
     losses = []
-    optimizer = module.configure_optimizers()
+    optimizer = module.configure_optimizers()[0]["optimizer"]
     for _ in range(20):
         outputs = module(batch)
         loss = module.losses["main"](**(batch | outputs))["ce"]

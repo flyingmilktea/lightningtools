@@ -1,0 +1,13 @@
+defaults: [common, _self_, {stage: null}]
+model:
+  velocity: {_target_: toy.Velocity}
+pipeline:
+  - {fn: toy.add_noise}
+  - {module: velocity, output: velocity}
+inference:
+  - module: velocity
+    output: velocity
+    sampler: {_target_: lightningtools.samplers.euler, _partial_: true, steps: 25}
+loss:
+  mse: {fn: torch.nn.functional.mse_loss, inputs: {input: velocity, target: target}}
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}

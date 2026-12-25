@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 import torch
 
-from lightningtools.simple import BoundCall
+from lightningtools.binding import BoundCall
 from lightningtools.trainer import BaseLightningModule
 
 
@@ -58,7 +58,8 @@ def test_frozen_parameters_are_not_optimized():
     model.bias.requires_grad = False
     module = make_simple_module(model=model)
 
-    assert module.configure_optimizers().param_groups[0]["params"] == [model.weight]
+    (config,) = module.configure_optimizers()
+    assert config["optimizer"].param_groups[0]["params"] == [model.weight]
 
 
 def test_missing_input_names_the_culprit():

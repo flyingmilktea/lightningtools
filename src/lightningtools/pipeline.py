@@ -1,0 +1,169 @@
+"""Pipelines and losses, wired by the names of values."""
+
+import inspect
+from collections.abc import Iterable
+from contextlib import nullcontext
+
+import torch
+from loguru import logger
+
+from lightningtools.binding import BoundCall, MissingInputError
+from lightningtools.runtime import call_sampler
+
+# passed next to the values of a batch
+RESERVED_NAMES = {"step", "optimizer_idx"}
+
+
+def check_batch(batch):
+    if reserved := RESERVED_NAMES & set(batch):
+        raise ValueError(f"{sorted(reserved)} in the batch are reserved, rename them.")
+
+
+class OverwriteWarnings:
+    """Warns once for each value that gets replaced, probably by accident."""
+
+    def __init__(self):
+        self.seen = set()
+
+    def check(self, name, result, values, hint):
+        for key in result:
+            if key in values and (name, key) not in self.seen:
+                self.seen.add((name, key))
+                logger.warning(f"{name} replaces `{key}`, which {hint}")
+
+
+class Step:
+    """One item of a pipeline.
+
+    Skipped until start_step, if cond is false, or if another optimizer than
+    enabled_optim is active. overwrite silences the warning for replaced values.
+    """
+
+    def __init__(
+        self,
+        call: BoundCall,
+        sampler=None,
+        start_step=-1,
+        cond=True,
+        enabled_optim=None,
+        freeze=False,
+        overwrite=False,
+    ):
+        self.call = call
+        self.name = call.name
+        self.sampler = sampler
+        self.start_step = (
+            max(start_step) if isinstance(start_step, Iterable) else start_step
+        )
+        self.cond = cond
+        self.enabled_optim = enabled_optim
+        self.freeze = freeze
+        self.overwrite = overwrite
+
+    def skip_reason(self, step, optimizer):
+        if None not in (self.enabled_optim, optimizer) and (
+            self.enabled_optim != optimizer
+        ):
+            return f"only runs for optimizer {self.enabled_optim}"
+        if step < self.start_step:
+            return f"is skipped until step {self.start_step}"
+        if not self.cond:
+            return "is disabled by cond"
+        return None
+
+    def reads(self, name):
+        if self.call.reads(name):
+            return True
+        if self.sampler is None:
+            return False
+        parameters = inspect.signature(self.sampler).parameters
+        return name in parameters or any(
+            p.kind is p.VAR_KEYWORD for p in parameters.values()
+        )
+
+    def __call__(self, values):
+        with torch.no_grad() if self.freeze else nullcontext():
+            if self.sampler is None:
+                return self.call(**values)
+            return call_sampler(self.sampler, self.call, values)
+
+
+def explain_missing(error, skipped):
+    if not skipped:
+        return error
+    reasons = ", ".join(f"{name} {reason}" for name, reason in skipped.items())
+    return MissingInputError(f"{error} Note that {reasons}.")
+
+
+class Pipeline:
+    """Runs steps in order. Each one sees the batch and all previous outputs."""
+
+    def __init__(self, steps, optimizer_names=()):
+        self.steps = list(steps)
+        self.optimizer_names = optimizer_names
+        self.warnings = OverwriteWarnings()
+        self.skipped = {}
+
+    def __call__(self, /, step=0, optimizer_idx=None, **batch):
+        optimizer = (
+            None if optimizer_idx is None else self.optimizer_names[int(optimizer_idx)]
+        )
+        context = {"step": step, "optimizer_idx": optimizer_idx}
+        outputs = {}
+        self.skipped = {}
+        for item in self.steps:
+            if reason := item.skip_reason(step, optimizer):
+                self.skipped[item.name] = reason
+                continue
+            values = batch | outputs | context
+            try:
+                result = item(values)
+            except MissingInputError as error:
+                raise explain_missing(error, self.skipped) from None
+            if not item.overwrite:
+                self.warnings.check(
+                    item.name,
+                    [key for key in result if not item.reads(key)],
+                    values,
+                    "it does not take as input. Set `overwrite: true` if intended.",
+                )
+            outputs |= result
+        return outputs
+
+
+class Loss:
+    def __init__(self, call: BoundCall, scale=1, start_step=-1):
+        self.call = call
+        self.scale = scale
+        self.start_step = start_step
+
+    def __call__(self, values):
+        return {k: v * self.scale for k, v in self.call(**values).items()}
+
+
+class LossSet:
+    """Computes named losses. In the old config form, they also see previous losses."""
+
+    def __init__(self, losses, see_previous=False):
+        self.losses = list(losses)
+        self.see_previous = see_previous
+        self.warnings = OverwriteWarnings()
+
+    def __call__(self, /, step=0, skipped=None, **values):
+        results = {}
+        for loss in self.losses:
+            if step < loss.start_step:
+                continue
+            seen = values | results if self.see_previous else values
+            try:
+                result = loss(seen | {"step": step})
+            except MissingInputError as error:
+                raise explain_missing(error, skipped) from None
+            name = loss.call.name
+            self.warnings.check(name, result, results, "another loss has returned.")
+            if self.see_previous:
+                self.warnings.check(
+                    name, result, values, "following losses get instead of the data."
+                )
+            results |= result
+        return results

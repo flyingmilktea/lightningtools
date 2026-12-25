@@ -9,6 +9,7 @@ from loguru import logger
 from omegaconf import OmegaConf
 
 from lightningtools.cli import register_resolvers
+from lightningtools.config import OptimizerConfig
 from lightningtools.trainer import BaseLightningModule, load_pretrained_module
 
 
@@ -152,7 +153,7 @@ class SingleOptimizerModule(ToyModule):
 
 def test_single_optimizer_from_argument(fit):
     module: Any = SingleOptimizerModule()
-    module.optimizer_fn = partial(torch.optim.SGD, lr=0.5)
+    module.optimizer_configs = {"g": OptimizerConfig(partial(torch.optim.SGD, lr=0.5))}
 
     trainer = fit(module)
 

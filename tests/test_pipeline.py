@@ -1,0 +1,120 @@
+from functools import partial
+
+import pytest
+import torch
+from loguru import logger
+
+from lightningtools.binding import BoundCall, MissingInputError
+from lightningtools.pipeline import Loss, LossSet, Pipeline, Step, check_batch
+
+
+@pytest.fixture
+def messages():
+    messages = []
+    handler = logger.add(messages.append, format="{message}")
+    yield messages
+    logger.remove(handler)
+
+
+def step(fn, name="step", inputs=None, output=None, **options):
+    return Step(BoundCall(name, fn, inputs, output), **options)
+
+
+def test_partial_keeps_later_arguments():
+    def fn(a, b, *, c=0):
+        return a + b + c
+
+    assert BoundCall("fn", partial(fn, a=1), output="y")(b=2, c=3) == {"y": 6}
+
+
+def test_inputs_can_name_only_some_arguments():
+    def fn(a, b, optional=0):
+        return a + b + optional
+
+    call = BoundCall("fn", fn, {"a": "x"}, "y")
+
+    # an optional argument is only used by accident here, so it is left out
+    assert call(x=1, b=2, optional=100) == {"y": 3}
+    with pytest.raises(MissingInputError, match=r"needs \['b'\]"):
+        call(x=1)
+
+
+def test_augmentation_overwrites_without_warning(messages):
+    pipeline = Pipeline([step(lambda image: {"image": image * 2})])
+
+    assert pipeline(image=1) == {"image": 2}
+    assert messages == []
+
+
+def test_accidental_overwrite_warns_once(messages):
+    def decoder(z):
+        return {"mel": z}
+
+    for _ in range(2):
+        pipeline = Pipeline([step(decoder, "decoder")])
+        pipeline(z=1, mel=2)
+        pipeline(z=1, mel=2)
+
+    assert [m for m in messages if m.startswith("decoder replaces `mel`")] == messages
+    assert len(messages) == 2
+
+    Pipeline([step(decoder, overwrite=True)])(z=1, mel=2)
+    assert len(messages) == 2
+
+
+def test_missing_input_mentions_skipped_steps():
+    pipeline = Pipeline(
+        [
+            step(lambda x: {"z": x}, "encoder", start_step=100),
+            step(lambda z: {"y": z}, "decoder"),
+        ]
+    )
+
+    assert pipeline(x=1, step=100) == {"z": 1, "y": 1}
+    with pytest.raises(
+        MissingInputError, match="decoder needs .*encoder is skipped until step 100"
+    ):
+        pipeline(x=1, step=99)
+
+
+def test_loss_mentions_skipped_steps():
+    losses = LossSet([Loss(BoundCall("loss l", lambda y: y, default_output="l"))])
+
+    with pytest.raises(MissingInputError, match="Note that encoder is disabled"):
+        losses(x=1, skipped={"encoder": "is disabled by cond"})
+
+
+def test_losses_do_not_replace_data(messages):
+    losses = [
+        Loss(BoundCall("loss mel", lambda mel: mel * 2, default_output="mel")),
+        Loss(BoundCall("loss other", lambda mel: mel, default_output="other")),
+    ]
+
+    assert LossSet(losses)(mel=1) == {"mel": 2, "other": 1}
+    assert messages == []
+
+    # the old form lets losses see each other
+    assert LossSet(losses, see_previous=True)(mel=1) == {"mel": 2, "other": 2}
+    assert len(messages) == 1
+
+
+def test_loss_can_start_later():
+    losses = LossSet([Loss(BoundCall("l", lambda x: x, default_output="l"), 2, 10)])
+
+    assert losses(x=1, step=9) == {}
+    assert losses(x=1, step=10) == {"l": 2}
+
+
+def test_freeze_and_step_as_input():
+    layer = torch.nn.Linear(1, 1)
+    pipeline = Pipeline([step(lambda x, step: {"y": layer(x), "s": step}, freeze=True)])
+
+    outputs = pipeline(x=torch.ones(1, 1), step=3)
+
+    assert not outputs["y"].requires_grad
+    assert outputs["s"] == 3
+
+
+def test_reserved_names_in_batch_are_rejected():
+    with pytest.raises(ValueError, match=r"\['step'\] in the batch are reserved"):
+        check_batch({"step": 1, "x": 2})

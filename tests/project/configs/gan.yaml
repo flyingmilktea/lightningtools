@@ -1,0 +1,27 @@
+defaults:
+  - common
+  - _self_
+  - stage: null
+model:
+  generator: {_target_: toy.Net}
+  discriminator: {_target_: toy.Net, out: 1}
+optimizers:
+  g:
+    params: [generator]
+    optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}
+    pipeline:
+      - {module: generator, inputs: {x: noise}, output: fake}
+      - {module: discriminator, inputs: {x: fake}, output: score_fake}
+    loss:
+      adv: toy.generator_loss
+  d:
+    params: [discriminator]
+    optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}
+    pipeline:
+      - {module: generator, inputs: {x: noise}, output: fake, freeze: true}
+      - {module: discriminator, inputs: {x: fake}, output: score_fake}
+      - {module: discriminator, inputs: {x: image}, output: score_real}
+    loss:
+      adv: toy.discriminator_loss
+inference:
+  - {module: generator, inputs: {x: noise}, output: fake}

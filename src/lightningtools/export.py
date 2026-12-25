@@ -12,14 +12,13 @@ from hydra.utils import instantiate
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
-from lightningtools.cli import hydra_entry_point
+from lightningtools.cli import build_data, hydra_entry_point
 from lightningtools.runtime import (
     FORMAT_VERSION,
     MANIFEST,
     InferencePipeline,
     call_sampler,
 )
-from lightningtools.simple import BoundCall
 from lightningtools.trainer import load_pretrained_module
 
 
@@ -128,8 +127,10 @@ def export_pipeline(module, example, path, dynamic=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp, torch.random.fork_rng():
         torch.manual_seed(0)
-        for i, (name, fn, sampler) in enumerate(module.inference_steps):
-            call = fn if isinstance(fn, BoundCall) else BoundCall(name, fn)
+        # start_step no longer matters after training
+        used = [step for step in module.inference_pipeline.steps if step.cond]
+        for i, step in enumerate(used):
+            name, call, sampler = step.name, step.call, step.sampler
             described = describe_sampler(sampler)
             result, inputs = record_step(call, sampler, example | outputs)
             outputs |= result
@@ -160,7 +161,7 @@ def get_example(cfg, export_cfg):
     if export_cfg.get("example") is not None:
         # torch functions do not accept the list type of omegaconf
         return instantiate(export_cfg.example, _convert_="all")
-    datamodule = instantiate(cfg.data_module.data_module)
+    datamodule = build_data(cfg)
     batch = next(iter(datamodule.val_dataloader()))
     return {
         k: v[:2].cpu() if isinstance(v, torch.Tensor) else v for k, v in batch.items()
@@ -169,7 +170,7 @@ def get_example(cfg, export_cfg):
 
 @hydra_entry_point
 def main(cfg: DictConfig):
-    if cfg.last_ckpt is None:
+    if cfg.get("last_ckpt") is None:
         raise ValueError("set last_ckpt to the checkpoint to export.")
     export_cfg = cfg.get("export") or OmegaConf.create()
     export_pipeline(

@@ -1,0 +1,10 @@
+defaults: [common, _self_, {stage: null}]
+model:
+  encoder: {_target_: toy.Net}
+  decoder: {_target_: toy.Net}
+pipeline:
+  - {module: encoder, inputs: {x: image}, output: latent}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+loss:
+  mse: {fn: torch.nn.functional.mse_loss, inputs: {input: reconstruction, target: image}}
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}

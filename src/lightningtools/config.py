@@ -1,0 +1,255 @@
+"""Turns the config of a module into pipelines, losses and optimizers."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+import torch
+from hydra.utils import get_object
+from loguru import logger
+
+from lightningtools.binding import BoundCall
+from lightningtools.pipeline import Loss, LossSet, Pipeline, Step
+
+# used in the names of metrics when there is only one
+OPTIMIZER_NAME = "main"
+MODEL_NAME = "model"
+RESERVED_LOSS_NAMES = {"loss"}  # used for the total
+
+
+@dataclass
+class OptimizerConfig:
+    """optimizer and scheduler are functions, from parameters and from the optimizer."""
+
+    optimizer: Any = None
+    scheduler: Any = None
+    scheduler_interval: str = "epoch"
+    params: list | None = None  # names of modules, or None for everything
+
+
+@dataclass
+class Plan:
+    """What BaseLightningModule runs. Losses and pipelines are by name of optimizer."""
+
+    modules: dict[str, torch.nn.Module]
+    pipelines: dict[str, Pipeline]
+    losses: dict[str, LossSet]
+    order: list[str]
+    inference: Pipeline | None = None
+    metrics: LossSet | None = None
+    optimizers: dict[str, OptimizerConfig] = field(default_factory=dict)
+    param_group: Any = None
+    buffers: dict[str, Any] = field(default_factory=dict)
+
+
+def drop_null(config) -> dict[str, Any]:
+    """null in a config removes an entry, since stages can only add or replace."""
+    return {k: v for k, v in dict(config or {}).items() if v is not None}
+
+
+def reject(condition, message):
+    if condition:
+        raise ValueError(message)
+
+
+def as_function(fn):
+    if isinstance(fn, str):
+        fn = get_object(fn)
+    reject(
+        isinstance(fn, type) or not callable(fn), f"{fn} is not a function or module."
+    )
+    return fn
+
+
+def make_step(item, modules):
+    """An item calls a method of a module, forward by default, or else the function fn."""
+    item = drop_null(item)
+    module, fn = item.pop("module", None), item.pop("fn", None)
+    names = {k: item.pop(k) for k in ("inputs", "output") if k in item}
+    if module is None:
+        if fn is None:
+            raise ValueError(f"pipeline item {item | names} needs `module` or `fn`.")
+        fn = as_function(fn)
+        name = getattr(fn, "__name__", type(fn).__name__)
+        return Step(BoundCall(name, fn, **names), **item)
+    if module not in modules:
+        raise ValueError(f"{module} in a pipeline is not one of {sorted(modules)}.")
+    target = modules[module]
+    if fn is not None and fn != "forward":
+        target = getattr(target, fn)
+    return Step(BoundCall(module, target, **names), **item)
+
+
+def make_losses(config, modules, prefix="loss"):
+    """config maps names to a function, or to fn, inputs, scale and start_step. Losses
+    that are modules are added to modules, to move and save their weights.
+    """
+    losses = []
+    for name, item in drop_null(config).items():
+        if name in RESERVED_LOSS_NAMES:
+            raise ValueError(f"{name} is the name of the total, rename that loss.")
+        item = drop_null(item) if isinstance(item, Mapping) else {"fn": item}
+        fn = as_function(item.pop("fn"))
+        if isinstance(fn, torch.nn.Module):
+            modules[f"{prefix}_{name}"] = fn
+        options = {k: item.pop(k) for k in ("scale", "start_step") if k in item}
+        call = BoundCall(f"{prefix} {name}", fn, default_output=name, **item)
+        losses.append(Loss(call, **options))
+    return losses
+
+
+def make_plan(
+    model,
+    inputs=None,
+    output=None,
+    sampler=None,
+    pipeline=None,
+    inference=None,
+    loss=None,
+    metrics=None,
+    optimizer=None,
+    scheduler=None,
+    scheduler_interval=None,
+    optimizers=None,
+) -> Plan:
+    single = {
+        "pipeline": pipeline,
+        "loss": loss,
+        "optimizer": optimizer,
+        "scheduler": scheduler,
+        "scheduler_interval": scheduler_interval,
+    }
+    shortcut = {"inputs": inputs, "output": output, "sampler": sampler}
+    optimizers = drop_null(optimizers)
+    if optimizers:
+        extra = [k for k, v in (single | shortcut).items() if v is not None]
+        reject(extra, f"{extra} cannot be combined with `optimizers`, set them there.")
+
+    if isinstance(model, torch.nn.Module):
+        modules = {MODEL_NAME: model}
+        if pipeline is None and not optimizers:
+            single["pipeline"] = [{"module": MODEL_NAME} | drop_null(shortcut)]
+            if sampler is not None:
+                reject(
+                    inference, "set the sampler in `inference`, not next to the model."
+                )
+                inference = single["pipeline"]
+                single["pipeline"] = [{**single["pipeline"][0], "sampler": None}]
+            shortcut = {}
+    else:
+        modules = drop_null(model)
+        wrong = [k for k, v in modules.items() if not isinstance(v, torch.nn.Module)]
+        reject(wrong or not modules, f"model needs modules by name, check {wrong}.")
+    extra = [k for k, v in shortcut.items() if v is not None]
+    reject(extra, f"{extra} belong to the items of `pipeline` when it is used.")
+
+    reserved = sorted({"val", "inference"} & set(optimizers))
+    reject(reserved, f"{reserved} cannot be names of optimizers.")
+    optimizers = optimizers or {OPTIMIZER_NAME: single}
+    plan = Plan(modules=modules, pipelines={}, losses={}, order=[])
+    params = dict(modules)  # without modules of losses
+    for name, config in optimizers.items():
+        config = drop_null(config)
+        where = "" if name == OPTIMIZER_NAME else f"optimizers.{name}."
+        for key in ("pipeline", "loss"):
+            reject(not config.get(key), f"`{where}{key}` is missing or empty.")
+        plan.order += [name] * config.pop("repeat", 1)
+        plan.pipelines[name] = Pipeline(
+            [make_step(item, params) for item in config.pop("pipeline")]
+        )
+        prefix = "loss" if len(optimizers) == 1 else f"loss_{name}"
+        plan.losses[name] = LossSet(make_losses(config.pop("loss"), modules, prefix))
+        plan.optimizers[name] = OptimizerConfig(**config)
+    for item in plan.pipelines.values():
+        item.optimizer_names = plan.order
+
+    first = plan.order[0]
+    plan.losses["val"] = LossSet(plan.losses[first].losses)
+    plan.metrics = LossSet(make_losses(metrics, modules, "metric"))
+    names = {x.call.name.split(" ", 1)[1] for x in plan.losses[first].losses}
+    clash = names & set(drop_null(metrics))
+    reject(clash, f"{sorted(clash)} are both a loss and a metric, rename one.")
+
+    if inference is not None:
+        plan.inference = Pipeline([make_step(item, params) for item in inference])
+    elif len(plan.pipelines) == 1:
+        plan.inference = Pipeline(plan.pipelines[first].steps)
+    plan.param_group = group_parameters(plan, modules)
+    return plan
+
+
+def group_parameters(plan, modules):
+    if len(plan.optimizers) == 1 and plan.optimizers[plan.order[0]].params is None:
+        return None
+    groups, used = {}, set()
+    for name, config in plan.optimizers.items():
+        reject(not config.params, f"`optimizers.{name}.params` needs names of modules.")
+        names = list(config.params or [])
+        unknown = set(names) - set(modules)
+        reject(
+            unknown,
+            f"{sorted(unknown)} in params of {name} are not in {sorted(modules)}.",
+        )
+        used |= set(names)
+        groups[name] = list(
+            torch.nn.ModuleList([modules[k] for k in names]).parameters()
+        )
+    for name in sorted(set(modules) - used):
+        if any(p.requires_grad for p in modules[name].parameters()):
+            logger.warning(
+                f"{name} is not trained, it is not in params of any optimizer."
+            )
+    return groups
+
+
+def is_full_form(model):
+    return isinstance(model, Mapping) and "modules" in model and "pipelines" in model
+
+
+def make_plan_from_full_form(model, lossfuncs, order, train_stage) -> Plan:
+    """The first config form, with modules, methods, pipelines and loss_sets by stage."""
+    modules, methods, buffers = {}, {}, {}
+    for name, item in model["modules"].items():
+        modules.update(item["modules"])
+        methods[name] = item["methods"]
+        buffers.update(item.get("buffers", {}))
+
+    def make_full_step(module, fn, **options):
+        return Step(BoundCall(module, methods[module][fn]), **options)
+
+    pipelines = {
+        name: Pipeline([make_full_step(**item) for item in items], order)
+        for name, items in model["pipelines"][train_stage].items()
+    }
+    losses = {}
+    if lossfuncs is not None:
+        functions = {
+            name: Loss(BoundCall(f"loss {name}", item["loss_fn"]), item.get("scale", 1))
+            for name, item in lossfuncs["loss_functions"].items()
+        }
+        losses = {
+            name: LossSet([functions[x] for x in names], see_previous=True)
+            for name, names in lossfuncs["loss_sets"][train_stage].items()
+        }
+
+    param_group: Any = None
+    if "param_group" in model:
+        param_group = {}
+        for name, names in model["param_group"].items():
+            group = torch.nn.ModuleDict()
+            for x in names:
+                group.update(model["modules"][x]["modules"])
+            param_group[name] = list(group.parameters())
+        grouped = {x for names in model["param_group"].values() for x in names}
+        for name, item in model["modules"].items():
+            if len(item["modules"]) and name not in grouped:
+                logger.warning(f"{name} does not belong to any param groups.")
+    return Plan(
+        modules=modules,
+        pipelines=pipelines,
+        losses=losses,
+        order=order,
+        inference=Pipeline([make_full_step(**x) for x in model["inference_pipeline"]]),
+        param_group=param_group,
+        buffers=buffers,
+    )

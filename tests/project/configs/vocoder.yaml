@@ -1,0 +1,11 @@
+defaults:
+  - common
+  - _self_
+  - stage: null
+model:
+  generator: {_target_: toy.Net}
+pipeline:
+  - {module: generator, inputs: {x: noise}, output: fake}
+loss:
+  mel: toy.reconstruction
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05, betas: [0.8, 0.99]}

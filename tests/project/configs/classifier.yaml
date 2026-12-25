@@ -1,0 +1,9 @@
+defaults: [common, _self_, {stage: null}]
+model: {_target_: toy.Net}
+inputs: {x: image}
+output: logits
+loss:
+  ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
+metrics:
+  accuracy: toy.accuracy
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}

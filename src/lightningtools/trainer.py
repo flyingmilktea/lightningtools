@@ -1,4 +1,6 @@
+import inspect
 import traceback
+import warnings
 from typing import Any
 
 import lightning as L
@@ -11,8 +13,31 @@ from omegaconf import OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
-from lightningtools.simple import expand_simple_config
-from lightningtools.utils import build_loss, build_module_pipeline, detach_any
+from lightningtools.config import (
+    OptimizerConfig,
+    is_full_form,
+    make_plan,
+    make_plan_from_full_form,
+)
+from lightningtools.pipeline import check_batch
+from lightningtools.utils import detach_any
+
+TARGET = "lightningtools.trainer.BaseLightningModule"
+
+
+class ParentReference:
+    """Deprecated way for a module to reach the whole system as self.module()."""
+
+    def __init__(self, parent):
+        self.parent = parent
+
+    def __call__(self):
+        warnings.warn(
+            "self.module() will be removed, pass values through the pipeline instead.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        return self.parent
 
 
 class BaseLightningModule(L.LightningModule):
@@ -28,86 +53,106 @@ class BaseLightningModule(L.LightningModule):
         output=None,
         loss=None,
         sampler=None,
+        *,
+        pipeline=None,
+        inference=None,
+        metrics=None,
+        scheduler=None,
+        scheduler_interval=None,
+        optimizers=None,
+        same_batch=False,
         raise_eval_errors=False,
     ):
-        """Takes either the full form (model, lossfuncs, optimizer_order, train_stage),
-        or the short form (model, loss, inputs, output, sampler) where model is a plain
-        module.
+        """
+        model is a module, or a dict of modules by name.
 
-        optimizer is a function from parameters to an optimizer. It replaces
-        configure_optimizers when there is only one optimizer.
+        pipeline has the steps of training in order, each with module (or fn for a plain
+        function), inputs and output. A single module only needs inputs and output.
+        inference is the same for inference, and defaults to pipeline.
+
+        loss and metrics map names to functions. optimizer is a function from parameters
+        to an optimizer, and scheduler from an optimizer to a scheduler.
+
+        optimizers replaces pipeline, loss, optimizer and scheduler when there are
+        several, with one of each by name. They take turns on batches, or all run on
+        every batch with same_batch. Validation uses the first one.
 
         raise_eval_errors stops training when inference or log_eval fails in validation,
         instead of only logging the error.
+
+        lossfuncs, optimizer_order and train_stage belong to the old form of the config,
+        which still works but will be removed.
         """
         super().__init__()
-        if isinstance(model, torch.nn.Module):
-            if lossfuncs is not None or optimizer_order is not None:
+        new_form = {
+            "inputs": inputs,
+            "output": output,
+            "sampler": sampler,
+            "pipeline": pipeline,
+            "inference": inference,
+            "loss": loss,
+            "metrics": metrics,
+            "scheduler": scheduler,
+            "scheduler_interval": scheduler_interval,
+            "optimizers": optimizers,
+        }
+        if is_full_form(model):
+            if extra := [k for k, v in new_form.items() if v is not None]:
+                raise ValueError(f"{extra} cannot be used with the old config form.")
+            warnings.warn(
+                "configs with modules, methods and loss_sets will stop working, see "
+                "'Moving from the old config form' in the README.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            order = optimizer_order
+            if order is None:
+                order = list(model["pipelines"][train_stage])
+                if len(order) != 1:
+                    raise ValueError(
+                        f"optimizer_order is needed for pipelines {order}."
+                    )
+            plan = make_plan_from_full_form(model, lossfuncs, list(order), train_stage)
+            if optimizer is not None:
+                if len(plan.order) != 1:
+                    raise ValueError("optimizer only supports a single optimizer.")
+                plan.optimizers = {plan.order[0]: OptimizerConfig(optimizer)}
+        else:
+            if (
+                lossfuncs is not None
+                or optimizer_order is not None
+                or train_stage != "default"
+            ):
                 raise ValueError(
-                    "lossfuncs and optimizer_order belong to the full config form, "
-                    "use loss and optimizer with a plain model."
+                    "lossfuncs, optimizer_order and train_stage belong to the old config "
+                    "form, use loss, optimizers and files in configs/stage."
                 )
-            if train_stage != "default":
-                raise ValueError("train_stage needs the full config form.")
-            model, lossfuncs = expand_simple_config(
-                model, loss, inputs, output, sampler
-            )
-            logger.info(
-                f"expanded config: pipelines={model.pipelines}, "
-                f"losses={lossfuncs.loss_sets}"
-            )
-        elif any(x is not None for x in (inputs, output, loss, sampler)):
-            raise ValueError(
-                "inputs, output, loss and sampler need a plain module as model."
-            )
+            plan = make_plan(model, optimizer=optimizer, **new_form)
 
-        if optimizer_order is None:
-            optimizer_order = list(model.pipelines[train_stage])
-            if len(optimizer_order) != 1:
-                raise ValueError(
-                    f"optimizer_order is needed to order pipelines {optimizer_order}."
-                )
-        if optimizer is not None and len(optimizer_order) != 1:
-            raise ValueError(
-                "optimizer only supports a single optimizer, "
-                "override configure_optimizers instead."
-            )
-        self.optimizer_fn = optimizer
         self.automatic_optimization = False
-        self.optimizer_idx_map: Any = optimizer_order
         self.gradient_clip_val = gradient_clip_val
+        self.same_batch = same_batch
         self.raise_eval_errors = raise_eval_errors
-        if lossfuncs is not None:
-            self.losses = build_loss(
-                lossfuncs,
-                train_stage,
-            )
-        # what lightningtools.export needs, start_step no longer matters after training
-        self.inference_steps = [
-            (
-                item["module"],
-                model.modules[item["module"]]["methods"][item["fn"]],
-                item.get("sampler"),
-            )
-            for item in model.inference_pipeline
-            if item.get("cond", True)
-        ]
-        model, self.pipelines, self.param_group, buffers = build_module_pipeline(
-            model,
-            self.optimizer_idx_map,
-            train_stage,
-        )
-
-        self.module_names = list(model)
-        for k, v in model.items():
-            setattr(self, k, v)
-            v.module = lambda: self
-
-        for k, v in buffers.items():
-            if torch.is_tensor(v):
-                self.register_buffer(k, v, persistent=False)
+        # names of optimizers in the order they take turns, repeated if set to
+        self.optimizer_idx_map: Any = plan.order
+        self.optimizer_configs = plan.optimizers
+        self.losses = plan.losses
+        self.metrics = plan.metrics
+        self.pipelines: dict[str, Any] = dict(plan.pipelines)
+        self.pipelines["inference"] = plan.inference
+        self.module_names = list(plan.modules)
+        for name, module in plan.modules.items():
+            if hasattr(BaseLightningModule, name) or name in vars(self):
+                raise ValueError(f"{name} is used by lightning, rename that module.")
+            setattr(self, name, module)
+            if is_full_form(model):
+                vars(module)["module"] = ParentReference(self)
+        for name, value in plan.buffers.items():
+            if torch.is_tensor(value):
+                self.register_buffer(name, value, persistent=False)
             else:
-                setattr(self, k, v)
+                setattr(self, name, value)
+        self.param_group = plan.param_group or list(self.parameters())
 
     def set_config(self, config):
         self.config = munch.munchify(config)
@@ -115,30 +160,76 @@ class BaseLightningModule(L.LightningModule):
     def pipeline_modules(self):
         return {k: getattr(self, k) for k in self.module_names}
 
+    @property
+    def inference_pipeline(self):
+        if self.pipelines["inference"] is None:
+            raise ValueError(
+                "set `inference` in the config, there are several pipelines."
+            )
+        return self.pipelines["inference"]
+
     def forward(self, batch):
-        return self.pipelines["inference"](**batch, step=self.global_step)
+        check_batch(batch)
+        return self.inference_pipeline(**batch, step=self.global_step)
+
+    def compute_loss(self, name, loss_name, batch, optimizer_idx=None):
+        """Output of a pipeline, its losses by name with their total as loss, and what to
+        log. None if there is nothing to train on.
+        """
+        check_batch(batch)
+        pipeline = self.pipelines[name]
+        model_output = pipeline(
+            **batch, optimizer_idx=optimizer_idx, step=self.global_step
+        )
+        values = batch | model_output
+        context = {"step": self.global_step, "skipped": pipeline.skipped}
+        loss_dict = self.losses[loss_name](**values, **context)
+        if len(loss_dict) == 0:
+            return None
+        loss_dict["loss"] = sum(map(torch.mean, loss_dict.values()))
+        logs = dict(loss_dict)
+        if self.metrics is not None and name == self.optimizer_idx_map[0]:
+            with torch.no_grad():
+                logs |= self.metrics(**values, **context)
+        return model_output, loss_dict, {k: mean(v) for k, v in logs.items()}
 
     def training_step(self, batch, batch_idx):
-        optimizer_idx = batch_idx % len(self.optimizer_idx_map)
+        order = self.optimizer_idx_map
+        if not self.same_batch:
+            return self.optimizer_step_on(batch, batch_idx, batch_idx % len(order))
+        results = {}
+        for idx, name in enumerate(order):
+            result = self.optimizer_step_on(batch, batch_idx, idx)
+            if result is not None:
+                results[name] = result
+        if not results:
+            return None
+        return {
+            "loss_dict": {
+                f"{name}/{k}": v
+                for name, result in results.items()
+                for k, v in result["loss_dict"].items()
+            },
+            "model_output": {
+                k: v
+                for result in results.values()
+                for k, v in result["model_output"].items()
+            },
+            "loss": sum(result["loss"] for result in results.values()),
+        }
+
+    def optimizer_step_on(self, batch, batch_idx, optimizer_idx):
         stage_name = self.optimizer_idx_map[int(optimizer_idx)]
         if stage_name not in self.pipelines:
             return None
-        model_output = self.pipelines[stage_name](
-            **batch, optimizer_idx=optimizer_idx, step=self.global_step
-        )
-        if model_output is None:
+        result = self.compute_loss(stage_name, stage_name, batch, optimizer_idx)
+        if result is None:
             return None
-        loss_dict = self.losses[stage_name](
-            **(batch | model_output), step=self.global_step
-        )
-        if len(loss_dict) == 0:
-            return None
-        total_loss: Any = sum(map(torch.mean, loss_dict.values()))
+        model_output, loss_dict, logs = result
+        total_loss: Any = loss_dict["loss"]
 
         if total_loss.requires_grad:
-            opt: Any = self.optimizers()
-            if len(self.optimizer_idx_map) > 1:
-                opt = opt[optimizer_idx]
+            opt = self.get_optimizer(optimizer_idx)
             opt.zero_grad()
 
             self.manual_backward(total_loss)
@@ -149,31 +240,54 @@ class BaseLightningModule(L.LightningModule):
             )
             opt.step()
             self.step_lr_schedulers(
-                "step", batch_idx // len(self.optimizer_idx_map), opt.optimizer
+                "step", self.count_turns(batch_idx, optimizer_idx), opt.optimizer
             )
 
-        loss_dict["loss"] = total_loss
-        reporter.report_dict(
-            {f"train_{stage_name}/" + k: torch.mean(v) for k, v in loss_dict.items()}
-        )
-        loss_dict = {
-            k: detach_any(v) if k != "loss" else v for k, v in loss_dict.items()
+        reporter.report_dict({f"train_{stage_name}/{k}": v for k, v in logs.items()})
+        return {
+            "loss_dict": detach_any(loss_dict),
+            "model_output": detach_any(model_output),
+            "loss": total_loss.detach(),
         }
 
-        model_output = {k: detach_any(v) for k, v in model_output.items()}
-        return {
-            "loss_dict": loss_dict,
-            "model_output": model_output,
-            "loss": total_loss,
-        }
+    def get_optimizer(self, optimizer_idx) -> Any:
+        optimizers = self.optimizers()
+        if not isinstance(optimizers, list):
+            return optimizers
+        order = self.optimizer_idx_map
+        if len(optimizers) == len(order):
+            return optimizers[optimizer_idx]
+        # names that take several turns have a single optimizer
+        return optimizers[list(dict.fromkeys(order)).index(order[optimizer_idx])]
+
+    def count_turns(self, batch_idx, optimizer_idx):
+        """How often this optimizer was used before in this epoch."""
+        order = self.optimizer_idx_map
+        name = order[optimizer_idx]
+        rounds = batch_idx if self.same_batch else batch_idx // len(order)
+        return rounds * order.count(name) + order[:optimizer_idx].count(name)
 
     def configure_optimizers(self):
-        if self.optimizer_fn is None:
-            return super().configure_optimizers()
-        params = self.parameters()
-        if isinstance(self.param_group, dict):
-            params = self.param_group[self.optimizer_idx_map[0]]
-        return self.optimizer_fn([p for p in params if p.requires_grad])
+        configs = {k: v for k, v in self.optimizer_configs.items() if v.optimizer}
+        if len(configs) != len(set(self.optimizer_idx_map)):
+            missing = sorted(set(self.optimizer_idx_map) - set(configs))
+            raise ValueError(
+                f"no optimizer is set for {missing}. Set it in the config or override "
+                "configure_optimizers."
+            )
+        result: list[Any] = []
+        for name, config in configs.items():
+            params = self.param_group
+            if isinstance(params, dict):
+                params = params[name]
+            optimizer = config.optimizer([p for p in params if p.requires_grad])
+            result.append({"optimizer": optimizer})
+            if config.scheduler is not None:
+                result[-1]["lr_scheduler"] = {
+                    "scheduler": config.scheduler(optimizer),
+                    "interval": config.scheduler_interval,
+                }
+        return result
 
     def on_train_epoch_end(self):
         self.step_lr_schedulers("epoch", self.current_epoch)
@@ -193,45 +307,72 @@ class BaseLightningModule(L.LightningModule):
             self.lr_scheduler_step(config.scheduler, None)
 
     def validation_step(self, batch, batch_idx):
-        model_output = self.pipelines[self.optimizer_idx_map[0]](
-            **batch, step=self.global_step
-        )
-        if model_output is None:
+        result = self.compute_loss(self.optimizer_idx_map[0], "val", batch)
+        if result is None:
             return None
-        loss_dict = self.losses["val"](**(batch | model_output), step=self.global_step)
-        if len(loss_dict) == 0:
-            return None
-        total_loss = sum(map(torch.mean, loss_dict.values()))
-        loss_dict["loss"] = total_loss
-        reporter.report_dict(
-            {"valid/" + k: torch.mean(v) for k, v in loss_dict.items()}
-        )
-
+        model_output, loss_dict, logs = result
+        reporter.report_dict({f"valid/{k}": v for k, v in logs.items()})
         if hasattr(self, "log_eval") and batch_idx == 0:
-            first_data = {
-                k: v[:1] if isinstance(v, torch.Tensor) else v for k, v in batch.items()
-            }
-            try:
-                with reporter.pause():
-                    model_inference_output = self.forward(first_data)
-                if model_inference_output is not None:
-                    self.log_eval(  # ty: ignore
-                        batch, model_output, model_inference_output
-                    )
-            except Exception as e:  # by default, eval logging must not stop training
-                if self.raise_eval_errors:
-                    raise
-                traceback.print_exc()
-                logger.error(e)
-
+            self.run_log_eval(batch, model_output)
         return {
             "loss_dict": loss_dict,
             "model_output": model_output,
-            "loss": total_loss,
+            "loss": loss_dict["loss"],
         }
+
+    def run_log_eval(self, batch, model_output):
+        first_data = {
+            k: v[:1] if isinstance(v, torch.Tensor) else v for k, v in batch.items()
+        }
+        try:
+            with reporter.pause():
+                model_inference_output = self.forward(first_data)
+            self.log_eval(  # ty: ignore
+                batch, model_output, model_inference_output
+            )
+        except Exception as e:  # by default, eval logging must not stop training
+            if self.raise_eval_errors:
+                raise
+            traceback.print_exc()
+            logger.error(e)
 
     def configure_callbacks(self):
         return [RichModelSummary(max_depth=4), ReporterCallback()]
+
+
+def mean(value):
+    # metrics can also be plain numbers, or counts
+    return value.float().mean() if torch.is_tensor(value) else value
+
+
+# arguments of BaseLightningModule that can be set at the top level of the config
+MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters) - {
+    "lossfuncs",
+    "optimizer_order",
+    "train_stage",
+}
+
+
+def split_module_config(cfg) -> tuple[Any, dict[str, Any]]:
+    """The class to train and its arguments. They are either all in lightning_module, or
+    at the top level, where lightning_module can add a subclass and its other arguments.
+    """
+    config = dict(cfg.get("lightning_module") or {})
+    module_cls = get_class(config.pop("_target_", TARGET))
+    convert: dict[str, Any] = {}
+    if "model" not in config:
+        config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
+        # plain lists and dicts, which is what most functions and modules expect
+        convert = {"_convert_": "all"}
+    return module_cls, {
+        k: instantiate(v, **convert) if OmegaConf.is_config(v) else v
+        for k, v in config.items()
+    }
+
+
+def build_module(cfg):
+    module_cls, params = split_module_config(cfg)
+    return module_cls(**params)
 
 
 def load_pretrained_module(cfg, strict=False):
@@ -240,12 +381,7 @@ def load_pretrained_module(cfg, strict=False):
     Without strict, weights that are missing on either side are only logged. Fails if none
     match, since that means training would start from scratch.
     """
-    module_cls: Any = get_class(cfg.lightning_module["_target_"])
-    params = {
-        k: instantiate(v) if OmegaConf.is_config(v) else v
-        for k, v in cfg.lightning_module.items()
-        if k != "_target_"
-    }
+    module_cls, params = split_module_config(cfg)
     module = module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=strict)
     if not strict:
         report_loaded_weights(cfg.last_ckpt, module)
