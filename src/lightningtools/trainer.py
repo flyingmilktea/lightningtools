@@ -84,25 +84,24 @@ class BaseLightningModule(L.LightningModule):
             return None
         total_loss: Any = sum(map(torch.mean, loss_dict.values()))
 
-        opt: Any = self.optimizers()
-        if len(self.optimizer_idx_map) > 1:
-            opt = opt[optimizer_idx]
-        opt.zero_grad()
+        if total_loss.requires_grad:
+            opt: Any = self.optimizers()
+            if len(self.optimizer_idx_map) > 1:
+                opt = opt[optimizer_idx]
+            opt.zero_grad()
 
-        self.manual_backward(total_loss)
-        self.clip_gradients(
-            opt,
-            gradient_clip_val=self.gradient_clip_val,
-            gradient_clip_algorithm="norm",
-        )
-        opt.step()
-        self.step_lr_schedulers(
-            "step", batch_idx // len(self.optimizer_idx_map), opt.optimizer
-        )
+            self.manual_backward(total_loss)
+            self.clip_gradients(
+                opt,
+                gradient_clip_val=self.gradient_clip_val,
+                gradient_clip_algorithm="norm",
+            )
+            opt.step()
+            self.step_lr_schedulers(
+                "step", batch_idx // len(self.optimizer_idx_map), opt.optimizer
+            )
 
         loss_dict["loss"] = total_loss
-        if not total_loss.requires_grad:
-            total_loss = None
         reporter.report_dict(
             {f"train_{stage_name}/" + k: torch.mean(v) for k, v in loss_dict.items()}
         )

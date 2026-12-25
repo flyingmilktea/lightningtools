@@ -53,3 +53,14 @@ def test_load_pretrained_module_without_optimizer(fit, tmp_path):
     assert isinstance(module.activation, torch.nn.Tanh)
     assert torch.equal(module.g.weight, trained.g.weight)
     assert fit(module).global_step == 20
+
+
+def test_loss_without_gradient_skips_optimizer(fit):
+    module: Any = ToyModule(("g", "d"), detach=("g",))
+    before = {k: v.clone() for k, v in module.state_dict().items()}
+
+    trainer = fit(module)
+
+    assert torch.equal(before["g.weight"], module.g.weight)
+    assert not torch.equal(before["d.weight"], module.d.weight)
+    assert "train_g/loss" in trainer.callback_metrics
