@@ -85,7 +85,7 @@ class DynamicWarmerScheduler(Callback):
     def on_load_checkpoint(self, trainer, pl_module, callback_state):
         state = callback_state.get(f"warmer/{self.attribute}", {})
         val = state.get("val", self.init_value)
-        setattr(pl_module, self.attribute, val)
+        rsetattr(pl_module, self.attribute, val)
 
     def on_save_checkpoint(
         self,
