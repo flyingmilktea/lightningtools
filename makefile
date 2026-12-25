@@ -1,6 +1,6 @@
 install:
 	- git submodule update --init --recursive --remote --force
-	uv sync --no-dev
+	uv sync --no-dev --extra train --extra ray
 
 install-dev:
 	- git submodule update --init --recursive --remote --force

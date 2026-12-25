@@ -37,17 +37,24 @@ def autoregressive(
     temperature=0,
     tokens="tokens",
     logits="logits",
+    cache=None,
     **conditions,
 ):
     """Extend prompt one token at a time, greedily when temperature is 0.
 
-    Runs the network on the whole sequence for each token, without cache. Sequences that
-    are finished are filled with eos. tokens and logits are the names used by the network.
+    Sequences that are finished are filled with eos. tokens and logits are the names used
+    by the network.
+
+    By default, the network runs on the whole sequence for each token. To only run it on
+    the new one, set cache to the name of an output that it takes back in the next call.
+    That argument has to be optional, as it is left out for the prompt.
     """
     sequence = prompt
+    inputs = {tokens: prompt}
     finished = torch.zeros(len(prompt), dtype=torch.bool, device=prompt.device)
     for _ in range(max_new_tokens):
-        last = network(**(conditions | {tokens: sequence}))[logits][:, -1]
+        outputs = network(**(conditions | inputs))
+        last = outputs[logits][:, -1]
         if temperature == 0:
             token = last.argmax(-1)
         else:
@@ -56,6 +63,10 @@ def autoregressive(
             token = token.masked_fill(finished, eos)
             finished = finished | (token == eos)
         sequence = torch.cat([sequence, token[:, None]], 1)
+        if cache is None:
+            inputs = {tokens: sequence}
+        else:
+            inputs = {tokens: token[:, None], cache: outputs[cache]}
         if finished.all():
             break
     return sequence

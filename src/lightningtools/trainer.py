@@ -1,3 +1,6 @@
+import lightningtools._train_extra  # noqa: F401
+
+# isort: split
 import inspect
 import traceback
 import warnings

@@ -1,5 +1,8 @@
 """Entry points. Everything with side effects on the process is in here."""
 
+import lightningtools._train_extra  # noqa: F401
+
+# isort: split
 import functools
 import logging
 import os

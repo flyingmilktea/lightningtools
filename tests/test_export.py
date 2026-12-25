@@ -8,7 +8,12 @@ from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
 from lightningtools import samplers
-from lightningtools.export import describe_sampler, export_pipeline, get_example
+from lightningtools.export import (
+    describe_sampler,
+    export_pipeline,
+    get_example,
+    get_model_configs,
+)
 from lightningtools.runtime import load
 from lightningtools.trainer import BaseLightningModule
 
@@ -246,3 +251,143 @@ def test_example_from_config():
 
     assert example["prompt"].shape == (2, 5)
     assert example["prompt"].dtype == torch.int64
+
+
+class CachedLanguageModel(torch.nn.Module):
+    """One attention layer. cache has keys and values of all tokens so far."""
+
+    def __init__(self):
+        super().__init__()
+        self.embedding = torch.nn.Embedding(20, 8)
+        self.attention = torch.nn.Linear(8, 24)
+        self.out = torch.nn.Linear(8, 20)
+
+    def forward(self, tokens, cache=None):
+        query, key, value = self.attention(self.embedding(tokens)).chunk(3, -1)
+        if cache is not None:
+            key = torch.cat([cache[0], key], 1)
+            value = torch.cat([cache[1], value], 1)
+        new, total = query.shape[1], key.shape[1]
+        mask = torch.ones(new, total, dtype=torch.bool, device=query.device)
+        mask = mask.tril(total - new)
+        scores = (query @ key.transpose(1, 2)).masked_fill(~mask, -1e9)
+        logits = self.out(scores.softmax(-1) @ value)
+        return {"logits": logits, "cache": [key, value]}
+
+
+def make_language_module(cache, **sampler_kwargs):
+    torch.manual_seed(0)
+    return BaseLightningModule(
+        CachedLanguageModel(),
+        loss={"unused": lambda **kwargs: 0},
+        sampler=partial(samplers.autoregressive, cache=cache, **sampler_kwargs),
+    )
+
+
+CACHE_DIMS = {"tokens": [0, 1], "cache": [0, 1]}
+
+
+def test_autoregressive_with_cache(tmp_path):
+    module = make_language_module("cache", max_new_tokens=6)
+    example = {"prompt": torch.randint(20, (2, 5))}
+    export_pipeline(module, example, tmp_path / "deploy", CACHE_DIMS)
+    pipeline = load(tmp_path / "deploy")
+
+    for shape in ((3, 8), (4, 2), (3, 8)):
+        prompt = torch.randint(20, shape)
+        with torch.no_grad():
+            expected = make_language_module(None, max_new_tokens=9)({"prompt": prompt})
+        actual = pipeline(prompt=prompt, max_new_tokens=9)["sample"]
+        assert torch.equal(actual, expected["sample"])
+
+
+def test_forgotten_cache_dimension_fails_on_export(tmp_path):
+    module = make_language_module("cache", max_new_tokens=6)
+    example = {"prompt": torch.randint(20, (2, 5))}
+
+    with pytest.raises(Exception, match="dynamic"):
+        export_pipeline(module, example, tmp_path / "deploy", {"tokens": [0, 1]})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cache_missing_from_example_is_not_ignored(tmp_path):
+    module = make_language_module("cache", max_new_tokens=1)
+    example = {"prompt": torch.randint(20, (2, 5))}
+    export_pipeline(module, example, tmp_path / "deploy", CACHE_DIMS)
+
+    with pytest.raises(ValueError, match=r"exported without \['cache'\]"):
+        load(tmp_path / "deploy")(**example, max_new_tokens=2)
+
+
+class DataDependent(torch.nn.Module):
+    """torch.export cannot trace the branch."""
+
+    def __init__(self, size, scales):
+        super().__init__()
+        self.linear = torch.nn.Linear(size, size)
+        self.scales = scales
+
+    def forward(self, x):
+        if x.sum() > 0:
+            return self.linear(x) * self.scales[0]
+        return self.linear(x) * self.scales[1]
+
+
+def double(y):
+    return y * 2 if y.sum() > 0 else y
+
+
+MODEL_CONFIG = {"_target_": "test_export.DataDependent", "size": 3, "scales": [2, 3]}
+
+
+def make_data_dependent_module():
+    return BaseLightningModule(
+        {"net": DataDependent(3, [2, 3])},
+        pipeline=[
+            {"module": "net", "output": "y"},
+            {"fn": double, "output": "z"},
+        ],
+        loss={"unused": lambda **kwargs: 0},
+    )
+
+
+def test_fallback_to_weights(tmp_path):
+    module = make_data_dependent_module()
+    example = {"x": torch.randn(2, 3)}
+    with pytest.raises(Exception) as error:
+        export_pipeline(module, example, tmp_path / "deploy")
+    assert "export.fallback: [net]" in error.value.__notes__[0]
+
+    export_pipeline(
+        module,
+        example,
+        tmp_path / "deploy",
+        fallback=["net", "double"],
+        configs={"net": MODEL_CONFIG},
+    )
+
+    pipeline = load(tmp_path / "deploy")
+    for x in (torch.ones(4, 3), -torch.ones(4, 3)):
+        with torch.no_grad():
+            expected = module({"x": x})["z"]
+        torch.testing.assert_close(pipeline(x=x)["z"], expected)
+
+
+@pytest.mark.parametrize(
+    ("fallback", "error"), [(["net"], "needs its config"), (["typo"], "not one of")]
+)
+def test_fallback_mistakes(tmp_path, fallback, error):
+    with pytest.raises(ValueError, match=error):
+        export_pipeline(
+            make_data_dependent_module(),
+            {"x": torch.randn(2, 3)},
+            tmp_path / "deploy",
+            fallback=fallback,
+        )
+
+
+def test_model_configs():
+    cfg = OmegaConf.create({"model": MODEL_CONFIG})
+    assert get_model_configs(cfg) == {"model": MODEL_CONFIG}
+    cfg = OmegaConf.create({"lightning_module": {"model": {"net": MODEL_CONFIG}}})
+    assert get_model_configs(cfg) == {"net": MODEL_CONFIG}

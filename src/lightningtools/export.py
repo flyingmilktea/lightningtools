@@ -11,13 +11,15 @@ import torch
 from hydra.utils import instantiate
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
+from torch.utils._pytree import tree_map
 
 from lightningtools.cli import build_data, hydra_entry_point
+from lightningtools.config import MODEL_NAME
 from lightningtools.runtime import (
     FORMAT_VERSION,
     MANIFEST,
-    InferencePipeline,
     call_sampler,
+    load,
 )
 from lightningtools.trainer import load_pretrained_module
 
@@ -34,6 +36,13 @@ class Step(torch.nn.Module):
         return self.call(**inputs)
 
 
+def import_path(fn, what):
+    name = getattr(fn, "__qualname__", "<")
+    if "<" in name or "." in name or fn.__module__ == "__main__":
+        raise ValueError(f"{what} has to be a function in an importable module.")
+    return f"{fn.__module__}.{name}"
+
+
 def describe_sampler(sampler):
     if sampler is None:
         return None
@@ -44,44 +53,51 @@ def describe_sampler(sampler):
         k: OmegaConf.to_container(v) if OmegaConf.is_config(v) else v
         for k, v in kwargs.items()
     }
-    name = getattr(fn, "__qualname__", "<")
-    if args or "<" in name or "." in name or fn.__module__ == "__main__":
-        raise ValueError(
-            f"sampler {sampler} has to be a function in an importable module, with only "
-            "keyword arguments set in config."
-        )
-    return {"target": f"{fn.__module__}.{name}", "kwargs": kwargs}
+    if args:
+        raise ValueError(f"set the arguments of sampler {sampler} by name.")
+    return {"target": import_path(fn, f"sampler {sampler}"), "kwargs": kwargs}
 
 
 def record_step(call, sampler, values):
-    """Run a step, also returning the inputs its network was first called with."""
-    recorded = []
+    """Run a step. Also returns the inputs of the first call of its network, for each set
+    of names it is called with. A cache for example is only passed from the second call on.
+    """
+    recorded = {}
 
     def network(**kwargs):
-        if not recorded:
-            recorded.append(call.select(kwargs))
+        inputs = {k: v for k, v in call.select(kwargs).items() if v is not None}
+        recorded.setdefault(frozenset(inputs), inputs)
         return call(**kwargs)
 
     if sampler is None:
         outputs = network(**values)
     else:
         outputs = call_sampler(sampler, network, values)
-    return outputs, recorded[0]
+    return outputs, list(recorded.values())
 
 
-def trace_step(name, call, modules, inputs, dynamic):
-    not_tensors = [k for k, v in inputs.items() if not isinstance(v, torch.Tensor)]
-    if not_tensors:
-        raise TypeError(f"{name} can only be exported with tensors, not {not_tensors}.")
+def dynamic_shapes(name, value, dims, is_first):
+    def shape(tensor):
+        if not isinstance(tensor, torch.Tensor):
+            raise TypeError(f"{name} has to be a tensor to export, not {type(tensor)}.")
+        return {
+            # DYNAMIC fails if a size gets fixed by the model, unlike AUTO
+            dim: torch.export.Dim.DYNAMIC
+            for dim in dims
+            # later calls can have a fixed size of 1, such as one new token
+            if dim < tensor.ndim and (is_first or tensor.shape[dim] != 1)
+        }
+
+    return tree_map(shape, value)
+
+
+def trace_step(call, modules, inputs, dynamic, is_first=True):
     shapes: Any = {
-        k: dict.fromkeys(
-            dynamic.get(k, [0] if v.ndim else []), torch.export.Dim.DYNAMIC
-        )
+        k: dynamic_shapes(k, v, dynamic.get(k, [0]), is_first)
         for k, v in inputs.items()
     }
 
     def trace(modules):
-        # DYNAMIC fails if a size gets fixed by the model, unlike AUTO
         return torch.export.export(
             Step(call, modules).eval(), (inputs,), dynamic_shapes=(shapes,)
         )
@@ -99,6 +115,45 @@ def trace_step(name, call, modules, inputs, dynamic):
     return trace({k: v for k, v in modules.items() if k in used})
 
 
+def export_graphs(name, call, modules, variants, dynamic, path, prefix):
+    programs = []
+    for i, inputs in enumerate(variants):
+        try:
+            program = trace_step(call, modules, inputs, dynamic, is_first=i == 0)
+        except Exception as error:
+            error.add_note(
+                f"{name} cannot be exported as a graph. Fix the above, or set "
+                f"`export.fallback: [{name}]` to save its weights instead, which needs "
+                "the code of the model to run."
+            )
+            raise
+        file = f"{prefix}.pt2" if i == 0 else f"{prefix}_{i}.pt2"
+        torch.export.save(program, path / file)
+        programs.append({"file": file, "inputs": list(inputs)})
+    accepts = [] if call.takes_everything else list(call.inputs.values())
+    return {"programs": programs, "accepts": accepts}
+
+
+def export_weights(name, call, configs, path, prefix):
+    fn = call.fn
+    module = getattr(fn, "__self__", fn)
+    if not isinstance(module, torch.nn.Module):
+        return {"target": import_path(fn, name), "wiring": call.wiring}
+    if name not in configs:
+        raise ValueError(
+            f"the fallback for {name} needs its config with a `_target_` in `model`."
+        )
+    file = f"{prefix}.pt"
+    torch.save(module.state_dict(), path / file)
+    return {
+        "target": None,
+        "config": configs[name],
+        "fn": "forward" if fn is module else fn.__name__,
+        "wiring": call.wiring,
+        "file": file,
+    }
+
+
 def assert_same_outputs(expected, actual):
     torch.testing.assert_close(
         actual,
@@ -110,51 +165,66 @@ def assert_same_outputs(expected, actual):
 
 
 @torch.no_grad()
-def export_pipeline(module, example, path, dynamic=None):
+def export_pipeline(module, example, path, dynamic=None, fallback=(), configs=None):
     """Write the inference pipeline of module to a new folder.
 
     example has one value for each input of the pipeline, with at least 2 samples.
     dynamic maps names of inputs, including those of networks inside samplers, to the
     dimensions that can change size. Defaults to the first one, the batch.
+
+    fallback has names of steps to save as weights instead of a graph. Those need the
+    code of their model to run. configs has the hydra config of each module by name.
     """
     path = Path(path)
     if path.exists() and any(path.iterdir()):
         raise FileExistsError(f"{path} is not empty.")
     module = module.cpu().eval()
-    dynamic = dynamic or {}
+    # start_step no longer matters after training
+    used = [step for step in module.inference_pipeline.steps if step.cond]
+    if unknown := set(fallback) - {step.name for step in used}:
+        raise ValueError(
+            f"{sorted(unknown)} in fallback are not one of {[x.name for x in used]}."
+        )
     steps = []
     outputs = {}
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp, torch.random.fork_rng():
+        tmp = Path(tmp)
         torch.manual_seed(0)
-        # start_step no longer matters after training
-        used = [step for step in module.inference_pipeline.steps if step.cond]
         for i, step in enumerate(used):
-            name, call, sampler = step.name, step.call, step.sampler
-            described = describe_sampler(sampler)
-            result, inputs = record_step(call, sampler, example | outputs)
+            name, call, prefix = step.name, step.call, f"{i}_{step.name}"
+            described = {"name": name, "sampler": describe_sampler(step.sampler)}
+            result, variants = record_step(call, step.sampler, example | outputs)
             outputs |= result
-            program = trace_step(name, call, module.pipeline_modules(), inputs, dynamic)
-            file = f"{i}_{name}.pt2"
-            torch.export.save(program, Path(tmp) / file)
-            steps.append(
-                {
-                    "name": name,
-                    "file": file,
-                    "inputs": list(inputs),
-                    "sampler": described,
-                }
-            )
+            if name in fallback:
+                described |= export_weights(name, call, configs or {}, tmp, prefix)
+            else:
+                modules = module.pipeline_modules()
+                described |= export_graphs(
+                    name, call, modules, variants, dynamic or {}, tmp, prefix
+                )
+            steps.append(described)
         manifest = {
             "format": FORMAT_VERSION,
             "torch": torch.__version__,
             "steps": steps,
         }
+        (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
         torch.manual_seed(0)
-        assert_same_outputs(outputs, InferencePipeline(tmp, manifest)(**example))
-        (Path(tmp) / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
+        assert_same_outputs(outputs, load(tmp)(**example))
         shutil.copytree(tmp, path, dirs_exist_ok=True)
     logger.info(f"exported {[step['name'] for step in steps]} to {path}")
+
+
+def get_model_configs(cfg) -> dict[str, Any]:
+    model = (cfg.get("lightning_module") or {}).get("model") or cfg.get("model")
+    if "_target_" in model:
+        model = {MODEL_NAME: model}
+    return {
+        k: OmegaConf.to_container(v, resolve=True)
+        for k, v in model.items()
+        if OmegaConf.is_dict(v) and "_target_" in v
+    }
 
 
 def get_example(cfg, export_cfg):
@@ -178,6 +248,8 @@ def main(cfg: DictConfig):
         get_example(cfg, export_cfg),
         export_cfg.get("dir", "export"),
         OmegaConf.to_container(export_cfg.get("dynamic") or OmegaConf.create()),
+        export_cfg.get("fallback") or (),
+        get_model_configs(cfg),
     )
 
 

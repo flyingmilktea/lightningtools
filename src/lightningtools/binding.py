@@ -21,6 +21,11 @@ class BoundCall:
 
     def __init__(self, name, fn, inputs=None, output=None, default_output=None):
         self.name = name
+        # to build the same call again after export
+        self.wiring = {
+            "inputs": None if inputs is None else dict(inputs),
+            "output": output,
+        }
         self.fn = fn
         self.output = output
         self.default_output = default_output
