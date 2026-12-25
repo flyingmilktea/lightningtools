@@ -35,6 +35,23 @@ class OutlierDetector(Callback):
         self.stats_momentum = stats_momentum
         self.sd_threshold = sd_threshold
 
+    @property
+    def state_key(self):
+        # detectors with different folders keep separate state
+        return self._generate_state_key(dirpath=str(self.dirpath))
+
+    def state_dict(self):
+        return {
+            "loss_mean": {k: float(v) for k, v in self.loss_mean_logs.items()},
+            "loss_sd": {k: float(v) for k, v in self.loss_sd_logs.items()},
+            "outliers": {k: dict(v) for k, v in self.outlier_logs.items()},
+        }
+
+    def load_state_dict(self, state_dict):
+        self.loss_mean_logs.update(state_dict["loss_mean"])
+        self.loss_sd_logs.update(state_dict["loss_sd"])
+        self.outlier_logs.update(state_dict["outliers"])
+
     @torch.no_grad()
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, *args, **kwargs):
         if not outputs:
@@ -60,8 +77,10 @@ class OutlierDetector(Callback):
                 self.log_outliers(loss_name, loss, z_score, batch)
             self.update_stats(loss_name, loss)
 
-    def on_validation_epoch_end(self, *args, **kwargs):
-        self.flush_logs()
+    def on_validation_epoch_end(self, trainer, pl_module):
+        # each process only sees its own part of the data
+        suffix = f"_rank{trainer.global_rank}" if trainer.world_size > 1 else ""
+        self.flush_logs(suffix)
 
     def get_z_score(self, loss_name, loss):
         z_score = (loss - self.loss_mean_logs[loss_name]) / self.loss_sd_logs[loss_name]
@@ -87,7 +106,7 @@ class OutlierDetector(Callback):
             average_z_score = z_score
         return {
             "name": data_key,
-            "outlier_score": np.log(count + 1) * average_z_score.item(),
+            "outlier_score": float(np.log(count + 1)) * average_z_score.item(),
             "average_z_score": average_z_score.item(),
             "count": count,
         }
@@ -104,12 +123,17 @@ class OutlierDetector(Callback):
             self.loss_sd_logs[loss_name], sd, self.stats_momentum
         )
 
-    def flush_logs(self):
+    def flush_logs(self, suffix=""):
         for loss_name, outliers in self.outlier_logs.items():
-            fpath = self.dirpath / f"{loss_name}_outliers.tsv"
+            if not outliers:
+                continue
+            fpath = self.dirpath / f"{loss_name}_outliers{suffix}.tsv"
             with open(fpath, "w", encoding="utf8", newline="") as output_file:
-                rows = list(outliers.values())
-                rows = sorted(rows, key=lambda row: row["outlier_score"], reverse=True)
+                rows = sorted(
+                    outliers.values(),
+                    key=lambda row: row["outlier_score"],
+                    reverse=True,
+                )
                 fc = csv.DictWriter(
                     output_file,
                     fieldnames=rows[0].keys(),

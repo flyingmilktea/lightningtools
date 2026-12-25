@@ -88,16 +88,33 @@ def test_warmer_falls_back_to_init_value():
     assert module.weight == 0.1
 
 
-def test_warmer_restores_nested_attribute():
-    module: Any = torch.nn.Module()
-    sub: Any = torch.nn.Module()
-    module.sub = sub
-    sub.weight = 0.7
-    warmer: Any = make_warmer("sub.weight")
-    checkpoint = {}
-    warmer.on_save_checkpoint(None, module, checkpoint)
-    sub.weight = 0
+def make_module_with_weight(weight):
+    module: Any = ToyModule()
+    module.g.weight_factor = weight
+    return module
 
-    warmer.on_load_checkpoint(None, module, checkpoint)
 
-    assert sub.weight == 0.7
+def test_warmer_resumes_nested_attribute(fit, tmp_path):
+    attribute = "g.weight_factor"
+    module = make_module_with_weight(0.7)
+    warmer = make_warmer(attribute)
+    # without a value to monitor, the attribute stays as is
+    warmer.monitor = "unused"
+    fit(module, callbacks=[warmer]).save_checkpoint(tmp_path / "last.ckpt")
+
+    resumed = make_module_with_weight(0)
+    warmer = make_warmer(attribute)
+    warmer.monitor = "unused"
+    fit(resumed, callbacks=[warmer], ckpt_path=tmp_path / "last.ckpt")
+
+    assert resumed.g.weight_factor == 0.7
+
+
+def test_warmer_reads_old_checkpoints():
+    module = make_module_with_weight(0)
+
+    make_warmer("g.weight_factor").on_load_checkpoint(
+        None, module, {"warmer/g.weight_factor": {"val": 0.7}}
+    )
+
+    assert module.g.weight_factor == 0.7

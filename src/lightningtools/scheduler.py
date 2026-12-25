@@ -81,22 +81,26 @@ class DynamicWarmerScheduler(Callback):
         val = max(val, self.init_value)
         return val
 
-    # ty: ignore[lost-keyword-for-regular-parameter]
-    def on_load_checkpoint(self, trainer, pl_module, callback_state):
-        state = callback_state.get(f"warmer/{self.attribute}", {})
-        val = state.get("val", self.init_value)
-        rsetattr(pl_module, self.attribute, val)
+    @property
+    def state_key(self):
+        return f"warmer/{self.attribute}"
 
-    def on_save_checkpoint(
-        self,
-        trainer,
-        pl_module,
-        checkpoint,
-    ):
-        checkpoint[f"warmer/{self.attribute}"] = {
-            "val": rgetattr(pl_module, self.attribute)
-        }
-        return checkpoint
+    def setup(self, trainer, pl_module, stage):
+        # state_dict has no access to the module
+        self.pl_module = pl_module
+
+    def state_dict(self):
+        return {"val": rgetattr(self.pl_module, self.attribute)}
+
+    def load_state_dict(self, state_dict):
+        rsetattr(self.pl_module, self.attribute, state_dict["val"])
+
+    def on_load_checkpoint(self, trainer, pl_module, checkpoint):
+        if self.state_key in checkpoint.get("callbacks", {}):
+            return
+        # checkpoints written before state_dict was used keep it at the top level
+        state = checkpoint.get(self.state_key, {})
+        rsetattr(pl_module, self.attribute, state.get("val", self.init_value))
 
 
 class SwitchDataLoaderScheduler(Callback):
