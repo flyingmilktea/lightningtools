@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 import torch
-from conftest import ToyModule
+from conftest import ToyDataset, ToyModule
 from omegaconf import OmegaConf
 
 from lightningtools.trainer import load_pretrained_module
@@ -64,3 +64,19 @@ def test_loss_without_gradient_skips_optimizer(fit):
     assert torch.equal(before["g.weight"], module.g.weight)
     assert not torch.equal(before["d.weight"], module.d.weight)
     assert "train_g/loss" in trainer.callback_metrics
+
+
+def test_validation_logging_survives_failed_inference(fit):
+    def failing_forward(*args, **kwargs):
+        raise RuntimeError("inference failed")
+
+    module: Any = ToyModule(lr=0)
+    module.forward = failing_forward
+    module.log_eval = lambda *args: None
+
+    trainer = fit(module, val=True)
+
+    dataset = ToyDataset()
+    data = torch.stack([dataset[i]["x"] for i in range(len(dataset))])
+    expected = (module.g(data) ** 2).mean().item()
+    assert trainer.callback_metrics["valid/loss"].item() == pytest.approx(expected)

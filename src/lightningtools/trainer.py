@@ -152,10 +152,13 @@ class BaseLightningModule(L.LightningModule):
             first_data = {
                 k: v[:1] if isinstance(v, torch.Tensor) else v for k, v in batch.items()
             }
+            logging_disabled = reporter.logging_disabled
             try:
                 reporter.logging_disabled = True
-                model_inference_output = self.forward(first_data)  # ty: ignore
-                reporter.logging_disabled = False
+                try:
+                    model_inference_output = self.forward(first_data)  # ty: ignore
+                finally:
+                    reporter.logging_disabled = logging_disabled
                 if model_inference_output is not None:
                     self.log_eval(  # ty: ignore
                         batch, model_output, model_inference_output
