@@ -186,6 +186,10 @@ def load_pretrained_module(cfg):
     return module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=False)
 
 
+# registered on import since the lightning_trainer script calls main directly
+if not OmegaConf.has_resolver("get_method"):
+    OmegaConf.register_new_resolver("get_method", hydra.utils.get_method)
+
 os.environ["HYDRA_MAIN_MODULE"] = "__main__"
 
 
@@ -229,5 +233,4 @@ def main(cfg: DictConfig):
 
 
 if __name__ == "__main__":
-    OmegaConf.register_new_resolver("get_method", hydra.utils.get_method)
     main()

@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 import pytest
@@ -91,3 +92,11 @@ def test_log_eval_receives_inference_pipeline_output(fit):
 
     assert len(outputs) == 1
     assert outputs[0]["y_g"].shape == (1, 1)
+
+
+def test_get_method_resolver_is_registered():
+    cfg = OmegaConf.create(
+        {"fn": "${get_method:math.sqrt}"}, flags={"allow_objects": True}
+    )
+
+    assert cfg.fn is math.sqrt
