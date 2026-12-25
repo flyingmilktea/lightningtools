@@ -24,6 +24,10 @@ Customization on top of pytorch-lightning for quick and easy experimentations. I
 
 `uv run ty check`
 
+## Testing
+
+`uv run pytest`
+
 ## TODO
 - [ ] Dataloader design is not as plug-and-play as expected
 - [ ] Grouped batching based on data length.
