@@ -5,8 +5,10 @@ from typing import Any
 import pytest
 import torch
 from conftest import ToyDataset, ToyModule
+from loguru import logger
 from omegaconf import OmegaConf
 
+from lightningtools.cli import register_resolvers
 from lightningtools.trainer import BaseLightningModule, load_pretrained_module
 
 
@@ -57,6 +59,34 @@ def test_load_pretrained_module_without_optimizer(fit, tmp_path):
     assert fit(module).global_step == 20
 
 
+def make_pretrained_cfg(path, name):
+    return OmegaConf.create(
+        {
+            "last_ckpt": str(path),
+            "lightning_module": {"_target_": "conftest.ToyModule", "names": name},
+        }
+    )
+
+
+def test_unmatched_weights_are_reported(fit, tmp_path):
+    fit(ToyModule(("g",))).save_checkpoint(tmp_path / "last.ckpt")
+    messages = []
+    handler = logger.add(messages.append, format="{message}")
+
+    load_pretrained_module(make_pretrained_cfg(tmp_path / "last.ckpt", ["g", "d"]))
+    logger.remove(handler)
+
+    assert "loaded 2 of 4 weights" in messages[0]
+    assert "not in the checkpoint: ['d.bias', 'd.weight']" in messages[1]
+
+
+def test_loading_no_weights_at_all_fails(fit, tmp_path):
+    fit(ToyModule(("g",))).save_checkpoint(tmp_path / "last.ckpt")
+
+    with pytest.raises(ValueError, match="none of the 2 weights"):
+        load_pretrained_module(make_pretrained_cfg(tmp_path / "last.ckpt", ["other"]))
+
+
 def test_loss_without_gradient_skips_optimizer(fit):
     module: Any = ToyModule(("g", "d"), detach=("g",))
     before = {k: v.clone() for k, v in module.state_dict().items()}
@@ -84,6 +114,18 @@ def test_validation_logging_survives_failed_inference(fit):
     assert trainer.callback_metrics["valid/loss"].item() == pytest.approx(expected)
 
 
+def test_failed_inference_can_stop_training(fit):
+    def failing_log_eval(*args):
+        raise RuntimeError("inference failed")
+
+    module: Any = ToyModule()
+    module.log_eval = failing_log_eval
+    module.raise_eval_errors = True
+
+    with pytest.raises(RuntimeError, match="inference failed"):
+        fit(module, val=True)
+
+
 def test_log_eval_receives_inference_pipeline_output(fit):
     outputs = []
     module: Any = ToyModule()
@@ -96,6 +138,7 @@ def test_log_eval_receives_inference_pipeline_output(fit):
 
 
 def test_get_method_resolver_is_registered():
+    register_resolvers()
     cfg = OmegaConf.create(
         {"fn": "${get_method:math.sqrt}"}, flags={"allow_objects": True}
     )

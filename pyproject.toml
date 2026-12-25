@@ -32,7 +32,7 @@ classifiers = [
 ]
 
 [project.scripts]
-lightning_trainer = "lightningtools.trainer:main"
+lightning_trainer = "lightningtools.cli:main"
 lightning_export = "lightningtools.export:main"
 
 [build-system]

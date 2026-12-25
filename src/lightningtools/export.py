@@ -7,12 +7,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-import hydra
 import torch
 from hydra.utils import instantiate
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
+from lightningtools.cli import hydra_entry_point
 from lightningtools.runtime import (
     FORMAT_VERSION,
     MANIFEST,
@@ -167,9 +167,7 @@ def get_example(cfg, export_cfg):
     }
 
 
-@hydra.main(
-    config_path=str(Path.cwd()) + "/configs", config_name="config", version_base="1.3"
-)
+@hydra_entry_point
 def main(cfg: DictConfig):
     if cfg.last_ckpt is None:
         raise ValueError("set last_ckpt to the checkpoint to export.")

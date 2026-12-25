@@ -1,29 +1,18 @@
-import logging
-import os
 import traceback
-import warnings
-from pathlib import Path
 from typing import Any
 
-import hydra
 import lightning as L
 import munch
-import ray
 import torch
-from hydra.utils import instantiate
+from hydra.utils import get_class, instantiate
 from lightning.pytorch.callbacks import RichModelSummary
 from loguru import logger
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import reporter
 from lightningtools.simple import expand_simple_config
 from lightningtools.utils import build_loss, build_module_pipeline, detach_any
-
-ray.data.DataContext.get_current().enable_progress_bars = False
-ray_logger = logging.getLogger("ray")
-while ray_logger.hasHandlers():
-    ray_logger.removeHandler(ray_logger.handlers[0])
 
 
 class BaseLightningModule(L.LightningModule):
@@ -39,6 +28,7 @@ class BaseLightningModule(L.LightningModule):
         output=None,
         loss=None,
         sampler=None,
+        raise_eval_errors=False,
     ):
         """Takes either the full form (model, lossfuncs, optimizer_order, train_stage),
         or the short form (model, loss, inputs, output, sampler) where model is a plain
@@ -46,6 +36,9 @@ class BaseLightningModule(L.LightningModule):
 
         optimizer is a function from parameters to an optimizer. It replaces
         configure_optimizers when there is only one optimizer.
+
+        raise_eval_errors stops training when inference or log_eval fails in validation,
+        instead of only logging the error.
         """
         super().__init__()
         if isinstance(model, torch.nn.Module):
@@ -83,6 +76,7 @@ class BaseLightningModule(L.LightningModule):
         self.automatic_optimization = False
         self.optimizer_idx_map: Any = optimizer_order
         self.gradient_clip_val = gradient_clip_val
+        self.raise_eval_errors = raise_eval_errors
         if lossfuncs is not None:
             self.losses = build_loss(
                 lossfuncs,
@@ -228,7 +222,9 @@ class BaseLightningModule(L.LightningModule):
                     self.log_eval(  # ty: ignore
                         batch, model_output, model_inference_output
                     )
-            except Exception as e:  # noqa: BLE001 - eval logging must not stop training
+            except Exception as e:  # by default, eval logging must not stop training
+                if self.raise_eval_errors:
+                    raise
                 traceback.print_exc()
                 logger.error(e)
 
@@ -243,60 +239,44 @@ class BaseLightningModule(L.LightningModule):
 
 
 def load_pretrained_module(cfg, strict=False):
-    """Build the module from config with weights, but no optimizer state, from last_ckpt."""
-    module_cls: Any = hydra.utils.get_class(cfg.lightning_module["_target_"])
+    """Build the module from config with weights, but no optimizer state, from last_ckpt.
+
+    Without strict, weights that are missing on either side are only logged. Fails if none
+    match, since that means training would start from scratch.
+    """
+    module_cls: Any = get_class(cfg.lightning_module["_target_"])
     params = {
         k: instantiate(v) if OmegaConf.is_config(v) else v
         for k, v in cfg.lightning_module.items()
         if k != "_target_"
     }
-    return module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=strict)
+    module = module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=strict)
+    if not strict:
+        report_loaded_weights(cfg.last_ckpt, module)
+    return module
 
 
-# registered on import since the lightning_trainer script calls main directly
-if not OmegaConf.has_resolver("get_method"):
-    OmegaConf.register_new_resolver("get_method", hydra.utils.get_method)
+def report_loaded_weights(path, module):
+    checkpoint = torch.load(path, map_location="meta", weights_only=True)
+    saved, expected = set(checkpoint["state_dict"]), set(module.state_dict())
+    matching = saved & expected
+    if expected and not matching:
+        raise ValueError(
+            f"none of the {len(expected)} weights of the model are in {path}, "
+            f"which has {sorted(saved)[:5]}..."
+        )
+    logger.info(f"loaded {len(matching)} of {len(expected)} weights from {path}")
+    if expected - saved:
+        logger.warning(f"not in the checkpoint: {sorted(expected - saved)}")
+    if saved - expected:
+        logger.warning(f"in the checkpoint but not used: {sorted(saved - expected)}")
 
-os.environ["HYDRA_MAIN_MODULE"] = "__main__"
 
+def main():
+    """Kept for scripts and python -m, see lightningtools.cli."""
+    from lightningtools import cli
 
-@hydra.main(
-    config_path=str(Path.cwd()) + "/configs", config_name="config", version_base="1.3"
-)
-def main(cfg: DictConfig):
-    """
-    os.symlink(
-        os.path.abspath(".hydra/config.yaml"),
-        os.path.join(wandb.run.dir, "hydra-config.yaml"),
-    )
-    wandb.save("hydra-config.yaml")
-    """
-    os.chdir(hydra.utils.get_original_cwd())
-
-    def logging_setup_func():
-        # disable internal warnings from ray data
-        warnings.filterwarnings(action="ignore")
-
-    ray.init(
-        runtime_env={"worker_process_setup_hook": logging_setup_func},
-        log_to_driver=False,
-    )
-
-    L.seed_everything(42, workers=True)
-    with torch.no_grad():
-        dm = instantiate(cfg.data_module.data_module)
-        # Trainer mutates its callbacks list, which hydra>=1.4 passes read-only
-        trainer = instantiate(cfg.trainer, _convert_="partial")
-    trainer.callbacks.append(reporter)
-
-    if cfg.load_optimizer or cfg.last_ckpt is None:
-        lightning_module = instantiate(cfg.lightning_module)
-        lightning_module.set_config(cfg)
-        trainer.fit(lightning_module, dm, ckpt_path=cfg.last_ckpt)
-    else:
-        lightning_module = load_pretrained_module(cfg)
-        lightning_module.set_config(cfg)
-        trainer.fit(lightning_module, dm)
+    cli.main()
 
 
 if __name__ == "__main__":
