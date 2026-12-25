@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-EXAMPLE = Path(__file__).parent.parent / "examples" / "image_classifier"
+PROJECT = Path(__file__).parent / "image_classifier"
 
-# runs without access to the example or its config
+# runs without access to the project or its config
 SERVE = """
 import sys
 import torch
@@ -42,7 +42,7 @@ def trained(tmp_path_factory):
         "lightningtools.trainer",
         f"hydra.run.dir={path}",
         "+trainer.accelerator=cpu",
-        cwd=EXAMPLE,
+        cwd=PROJECT,
     )
     return path
 
@@ -66,7 +66,7 @@ def test_export_runs_with_only_torch(trained, tmp_path):
         f"last_ckpt={escaped}",
         f"export.dir={tmp_path / 'deploy'}",
         f"hydra.run.dir={tmp_path / 'hydra'}",
-        cwd=EXAMPLE,
+        cwd=PROJECT,
     )
 
     predictions, training_modules = run(

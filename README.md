@@ -18,8 +18,8 @@ The [MNIST example](examples/mnist) covers training, resuming, export and predic
 
 ## Usage
 
-One model and one optimizer only need a short config, no python code. See
-[examples/image_classifier](examples/image_classifier/configs/config.yaml):
+One model and one optimizer only need a short config, no subclass. See the full
+[MNIST config](examples/mnist/configs/config.yaml):
 
 ```yaml
 lightning_module:
@@ -40,8 +40,8 @@ lightning_module:
 `inputs` can be left out when argument names already match. Run it with
 
 ```sh
-cd examples/image_classifier
-uv run python -m lightningtools.trainer
+cd examples/mnist
+uv run --group examples python -m lightningtools.trainer
 ```
 
 Use `model`, `lossfuncs` and `optimizer_order` for multiple optimizers or stages.
