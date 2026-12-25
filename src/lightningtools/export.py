@@ -13,6 +13,7 @@ from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 from torch.utils._pytree import tree_map
 
+from lightningtools._notes import add_note
 from lightningtools.cli import build_data, hydra_entry_point
 from lightningtools.config import MODEL_NAME
 from lightningtools.runtime import (
@@ -99,7 +100,10 @@ def trace_step(call, modules, inputs, dynamic, is_first=True):
 
     def trace(modules):
         return torch.export.export(
-            Step(call, modules).eval(), (inputs,), dynamic_shapes=(shapes,)
+            Step(call, modules).eval(),
+            (inputs,),
+            dynamic_shapes=(shapes,),
+            strict=False,  # the default since torch 2.7
         )
 
     program = trace(modules)
@@ -121,10 +125,11 @@ def export_graphs(name, call, modules, variants, dynamic, path, prefix):
         try:
             program = trace_step(call, modules, inputs, dynamic, is_first=i == 0)
         except Exception as error:
-            error.add_note(
+            add_note(
+                error,
                 f"{name} cannot be exported as a graph. Fix the above, or set "
                 f"`export.fallback: [{name}]` to save its weights instead, which needs "
-                "the code of the model to run."
+                "the code of the model to run.",
             )
             raise
         file = f"{prefix}.pt2" if i == 0 else f"{prefix}_{i}.pt2"
@@ -179,6 +184,8 @@ def export_pipeline(module, example, path, dynamic=None, fallback=(), configs=No
     fallback has names of steps to save as weights instead of a graph. Those need the
     code of their model to run. configs has the hydra config of each module by name.
     """
+    if not hasattr(torch.export.Dim, "DYNAMIC"):
+        raise RuntimeError(f"export needs torch 2.6 or newer, not {torch.__version__}.")
     path = Path(path)
     if path.exists() and any(path.iterdir()):
         raise FileExistsError(f"{path} is not empty.")

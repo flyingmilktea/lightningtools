@@ -1,3 +1,4 @@
+import traceback
 from functools import partial
 from typing import Any
 
@@ -356,7 +357,7 @@ def test_fallback_to_weights(tmp_path):
     example = {"x": torch.randn(2, 3)}
     with pytest.raises(Exception) as error:
         export_pipeline(module, example, tmp_path / "deploy")
-    assert "export.fallback: [net]" in error.value.__notes__[0]
+    assert "export.fallback: [net]" in "".join(traceback.format_exception(error.value))
 
     export_pipeline(
         module,

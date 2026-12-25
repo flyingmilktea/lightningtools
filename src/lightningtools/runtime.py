@@ -63,7 +63,10 @@ class ExportedNetwork:
                 program = move_to_device_pass(program, device)
             # guards of torch 2.16 crash when several graphs run in turns. Sizes that
             # are not dynamic are checked separately, also without guards
-            graph = program.module(check_guards=len(step["programs"]) == 1)
+            options = {}
+            if "check_guards" in inspect.signature(program.module).parameters:
+                options["check_guards"] = len(step["programs"]) == 1
+            graph = program.module(**options)
             self.graphs.append((item["inputs"], graph))
         # the one that uses the most inputs is preferred
         self.graphs.sort(key=lambda item: len(item[0]), reverse=True)
