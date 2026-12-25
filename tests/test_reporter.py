@@ -1,3 +1,5 @@
+import lightning as L
+import torch
 from conftest import ToyModule
 
 from lightningtools import reporter
@@ -25,3 +27,28 @@ def test_register_dict():
 
     assert reporter.write_fns["audio"] is str
     assert reporter.write_fns["image"] is repr
+
+
+class PlainLightningModule(L.LightningModule):
+    def __init__(self):
+        super().__init__()
+        self.layer = torch.nn.Linear(4, 1)
+
+    def training_step(self, batch, batch_idx):
+        loss = (self.layer(batch["x"]) ** 2).mean()
+        reporter.report("loss", loss)
+        reporter.report("direct", tag="media", value=1)
+        reporter.delayed_report("delayed", tag="media", value=1)
+        return loss
+
+    def configure_optimizers(self):
+        return torch.optim.SGD(self.parameters(), lr=0.01)
+
+
+def test_reporter_works_with_any_lightning_module(fit):
+    trainer = fit(PlainLightningModule())
+
+    names = [name for _, name in trainer.logger.media]
+    assert names.count("direct") == 2
+    assert names.count("delayed") == 2
+    assert "loss" in trainer.callback_metrics

@@ -98,7 +98,8 @@ class Reporter(L.Callback):
         if self.stage == "val":
             return True
         # optimizers take turns on each step, log a full turn to cover all of them
-        num_optimizers = len(self.pl_module.optimizer_idx_map)
+        # other lightning modules do not have optimizer_idx_map
+        num_optimizers = len(getattr(self.pl_module, "optimizer_idx_map", [None]))
         step_in_interval = self.trainer.global_step % self.trainer.log_every_n_steps
         return step_in_interval < num_optimizers
 
