@@ -154,6 +154,17 @@ class BaseLightningModule(L.LightningModule):
         return [RichModelSummary(max_depth=4)]
 
 
+def load_pretrained_module(cfg):
+    """Build the module from config with weights, but no optimizer state, from last_ckpt."""
+    module_cls: Any = hydra.utils.get_class(cfg.lightning_module["_target_"])
+    params = {
+        k: instantiate(v) if OmegaConf.is_config(v) else v
+        for k, v in cfg.lightning_module.items()
+        if k != "_target_"
+    }
+    return module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=False)
+
+
 os.environ["HYDRA_MAIN_MODULE"] = "__main__"
 
 
@@ -191,18 +202,7 @@ def main(cfg: DictConfig):
         lightning_module.set_config(cfg)
         trainer.fit(lightning_module, dm, ckpt_path=cfg.last_ckpt)
     else:
-        lightning_module: Any = hydra.utils.get_method(cfg.lightning_module["_target_"])
-        params = {
-            k: instantiate(v) if isinstance(v, str) else v
-            for k, v in cfg.lightning_module.items()
-            if k != "_target_"
-        }
-
-        lightning_module = lightning_module.load_from_checkpoint(
-            cfg.last_ckpt,
-            **params,
-            strict=False,
-        )
+        lightning_module = load_pretrained_module(cfg)
         lightning_module.set_config(cfg)
         trainer.fit(lightning_module, dm)
 

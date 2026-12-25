@@ -93,6 +93,7 @@ class ToyModule(BaseLightningModule):
         )
         self.names = names
         self.lr = lr
+        self.activation = activation
         self.configure_schedulers = configure_schedulers
 
     def configure_optimizers(self):

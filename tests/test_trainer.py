@@ -1,6 +1,11 @@
+from typing import Any
+
 import pytest
 import torch
 from conftest import ToyModule
+from omegaconf import OmegaConf
+
+from lightningtools.trainer import load_pretrained_module
 
 
 @pytest.mark.parametrize("names", [("g",), ("g", "d")])
@@ -25,3 +30,26 @@ def test_resume_from_checkpoint(fit, tmp_path):
     resumed = fit(ToyModule(), ckpt_path=tmp_path / "last.ckpt", max_epochs=2)
 
     assert resumed.global_step == 40
+
+
+def test_load_pretrained_module_without_optimizer(fit, tmp_path):
+    trained: Any = ToyModule()
+    fit(trained).save_checkpoint(tmp_path / "last.ckpt")
+    cfg = OmegaConf.create(
+        {
+            "last_ckpt": str(tmp_path / "last.ckpt"),
+            "load_optimizer": False,
+            "lightning_module": {
+                "_target_": "conftest.ToyModule",
+                "names": ["g"],
+                "train_stage": "finetune",
+                "activation": {"_target_": "torch.nn.Tanh"},
+            },
+        }
+    )
+
+    module: Any = load_pretrained_module(cfg)
+
+    assert isinstance(module.activation, torch.nn.Tanh)
+    assert torch.equal(module.g.weight, trained.g.weight)
+    assert fit(module).global_step == 20
