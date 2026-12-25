@@ -24,7 +24,7 @@ class Reporter(L.Callback):
         self.write_fns[tag] = fn
 
     def register_dict(self, fns):
-        for tag, fn in fns:
+        for tag, fn in fns.items():
             self.write_fns[tag] = fn
 
     @torch.no_grad()

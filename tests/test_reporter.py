@@ -1,5 +1,7 @@
 from conftest import ToyModule
 
+from lightningtools import reporter
+
 
 def test_delayed_media_is_logged(fit):
     trainer = fit(ToyModule(), val=True)
@@ -16,3 +18,10 @@ def test_media_is_logged_for_every_optimizer(fit):
     names = [name for _, name in trainer.logger.media]
     for name in ("direct_g", "direct_d", "delayed_g", "delayed_d"):
         assert names.count(name) == 2, name
+
+
+def test_register_dict():
+    reporter.register_dict({"audio": str, "image": repr})
+
+    assert reporter.write_fns["audio"] is str
+    assert reporter.write_fns["image"] is repr
