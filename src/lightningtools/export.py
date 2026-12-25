@@ -136,7 +136,11 @@ def export_graphs(name, call, modules, variants, dynamic, path, prefix):
 
 def export_weights(name, call, configs, path, prefix):
     fn = call.fn
-    module = getattr(fn, "__self__", fn)
+    if isinstance(fn, partial) and isinstance(fn.args[0], torch.nn.Module):
+        module, method = fn.args[0], import_path(fn.func, name)
+    else:
+        module = getattr(fn, "__self__", fn)
+        method = "forward" if fn is module else getattr(fn, "__name__", None)
     if not isinstance(module, torch.nn.Module):
         return {"target": import_path(fn, name), "wiring": call.wiring}
     if name not in configs:
@@ -148,7 +152,7 @@ def export_weights(name, call, configs, path, prefix):
     return {
         "target": None,
         "config": configs[name],
-        "fn": "forward" if fn is module else fn.__name__,
+        "fn": method,
         "wiring": call.wiring,
         "file": file,
     }

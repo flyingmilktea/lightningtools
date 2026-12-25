@@ -19,6 +19,7 @@ from lightningtools.runtime import load
 from lightningtools.trainer import (
     BaseLightningModule,
     build_module,
+    first_sample,
     load_pretrained_module,
 )
 
@@ -334,3 +335,54 @@ def test_subclass_with_config_at_the_top_level(load_config):
     assert isinstance(module, CustomModule)
     assert module.extra == 3
     assert module.optimizer_idx_map == ["main"]
+
+
+def scale(module, x, factor=2):
+    return module(x) * factor
+
+
+def test_function_that_takes_the_module():
+    """For modules of other libraries. Weights keep their names."""
+    module = make_module(
+        pipeline=[{"module": "a", "fn": "test_config_form.scale", "output": "z"}]
+    )
+    x = torch.ones(1, 4)
+
+    assert torch.equal(module({"x": x})["z"], module.a(x) * 2)
+    assert "a.weight" in module.state_dict()
+
+
+class HookOptimizerModule(BaseLightningModule):
+    """Updates weights during backward, as GaLore does to save memory."""
+
+    def configure_optimizers(self) -> Any:
+        self.updates = 0
+
+        def update(p):
+            self.updates += 1
+            p.grad = None
+
+        for p in self.parameters():
+            p.register_post_accumulate_grad_hook(update)
+
+
+def test_optimizer_in_backward_hooks(fit):
+    module: Any = HookOptimizerModule(
+        torch.nn.Linear(4, 1),
+        inputs={"input": "x"},
+        output="y",
+        loss={"l": lambda y: y.mean()},
+    )
+
+    fit(module)
+
+    assert module.updates == 40
+
+
+def test_inference_in_validation_gets_one_sample():
+    batch = {"x": torch.zeros(3, 2), "text": ["a", "b"], "n": 5, "in": {"ids": [1, 2]}}
+
+    sample = first_sample(batch)
+
+    assert sample["x"].shape == (1, 2)
+    assert (sample["text"], sample["n"], sample["in"]) == (["a"], 5, {"ids": [1]})

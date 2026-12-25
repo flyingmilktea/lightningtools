@@ -4,6 +4,7 @@ import lightningtools._train_extra  # noqa: F401
 import inspect
 import traceback
 import warnings
+from collections.abc import Mapping
 from typing import Any
 
 import lightning as L
@@ -157,6 +158,10 @@ class BaseLightningModule(L.LightningModule):
                 setattr(self, name, value)
         self.param_group = plan.param_group or list(self.parameters())
 
+    def load_state_dict(self, state_dict, strict=True, assign=False):
+        self.loaded_names = set(state_dict)
+        return super().load_state_dict(state_dict, strict=strict, assign=assign)
+
     def set_config(self, config):
         self.config = munch.munchify(config)
 
@@ -233,18 +238,21 @@ class BaseLightningModule(L.LightningModule):
 
         if total_loss.requires_grad:
             opt = self.get_optimizer(optimizer_idx)
-            opt.zero_grad()
-
-            self.manual_backward(total_loss)
-            self.clip_gradients(
-                opt,
-                gradient_clip_val=self.gradient_clip_val,
-                gradient_clip_algorithm="norm",
-            )
-            opt.step()
-            self.step_lr_schedulers(
-                "step", self.count_turns(batch_idx, optimizer_idx), opt.optimizer
-            )
+            if opt is None:
+                # configure_optimizers returned None, to update weights in backward hooks
+                self.manual_backward(total_loss)
+            else:
+                opt.zero_grad()
+                self.manual_backward(total_loss)
+                self.clip_gradients(
+                    opt,
+                    gradient_clip_val=self.gradient_clip_val,
+                    gradient_clip_algorithm="norm",
+                )
+                opt.step()
+                self.step_lr_schedulers(
+                    "step", self.count_turns(batch_idx, optimizer_idx), opt.optimizer
+                )
 
         reporter.report_dict({f"train_{stage_name}/{k}": v for k, v in logs.items()})
         return {
@@ -257,6 +265,8 @@ class BaseLightningModule(L.LightningModule):
         optimizers = self.optimizers()
         if not isinstance(optimizers, list):
             return optimizers
+        if not optimizers:
+            return None
         order = self.optimizer_idx_map
         if len(optimizers) == len(order):
             return optimizers[optimizer_idx]
@@ -324,12 +334,9 @@ class BaseLightningModule(L.LightningModule):
         }
 
     def run_log_eval(self, batch, model_output):
-        first_data = {
-            k: v[:1] if isinstance(v, torch.Tensor) else v for k, v in batch.items()
-        }
         try:
             with reporter.pause():
-                model_inference_output = self.forward(first_data)
+                model_inference_output = self.forward(first_sample(batch))
             self.log_eval(  # ty: ignore
                 batch, model_output, model_inference_output
             )
@@ -341,6 +348,13 @@ class BaseLightningModule(L.LightningModule):
 
     def configure_callbacks(self):
         return [RichModelSummary(max_depth=4), ReporterCallback()]
+
+
+def first_sample(batch):
+    """The first sample of a batch, also of lists and of nested batches."""
+    if isinstance(batch, Mapping):
+        return {k: first_sample(v) for k, v in batch.items()}
+    return batch[:1] if isinstance(batch, (torch.Tensor, list)) else batch
 
 
 def mean(value):
@@ -392,8 +406,7 @@ def load_pretrained_module(cfg, strict=False):
 
 
 def report_loaded_weights(path, module):
-    checkpoint = torch.load(path, map_location="meta", weights_only=True)
-    saved, expected = set(checkpoint["state_dict"]), set(module.state_dict())
+    saved, expected = module.loaded_names, set(module.state_dict())
     matching = saved & expected
     if expected and not matching:
         raise ValueError(

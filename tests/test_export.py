@@ -373,6 +373,27 @@ def test_fallback_to_weights(tmp_path):
         torch.testing.assert_close(pipeline(x=x)["z"], expected)
 
 
+def halve(module, x):
+    return module(x) / 2 if x.sum() > 0 else module(x)
+
+
+def test_fallback_of_a_function_that_takes_the_module(tmp_path):
+    module = BaseLightningModule(
+        {"net": DataDependent(3, [2, 3])},
+        pipeline=[{"module": "net", "fn": "test_export.halve", "output": "y"}],
+        loss={"unused": lambda **kwargs: 0},
+    )
+    x = torch.ones(2, 3)
+
+    export_pipeline(
+        module, {"x": x}, tmp_path / "deploy", None, ["net"], {"net": MODEL_CONFIG}
+    )
+
+    with torch.no_grad():
+        expected = module({"x": x})["y"]
+    torch.testing.assert_close(load(tmp_path / "deploy")(x=x)["y"], expected)
+
+
 @pytest.mark.parametrize(
     ("fallback", "error"), [(["net"], "needs its config"), (["typo"], "not one of")]
 )

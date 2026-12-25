@@ -9,7 +9,6 @@ from functools import partial
 from pathlib import Path
 
 import torch
-from torch.export.passes import move_to_device_pass
 
 from lightningtools.binding import BoundCall, MissingInputError
 
@@ -58,6 +57,9 @@ class ExportedNetwork:
         for item in step["programs"]:
             program = torch.export.load(Path(path) / item["file"])
             if device is not None:
+                # does not exist in versions of torch that can still be used to train
+                from torch.export.passes import move_to_device_pass
+
                 program = move_to_device_pass(program, device)
             # guards of torch 2.16 crash when several graphs run in turns. Sizes that
             # are not dynamic are checked separately, also without guards
@@ -97,7 +99,10 @@ def load_weights(path, step, device):
     module.eval()
     if device is not None:
         module.to(device)
-    fn = module if step["fn"] == "forward" else getattr(module, step["fn"])
+    if "." in step["fn"]:
+        fn = partial(load_object(step["fn"]), module)
+    else:
+        fn = module if step["fn"] == "forward" else getattr(module, step["fn"])
     return BoundCall(step["name"], fn, **step["wiring"])
 
 

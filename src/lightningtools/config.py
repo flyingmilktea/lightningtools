@@ -1,5 +1,6 @@
 """Turns the config of a module into pipelines, losses and optimizers."""
 
+import functools
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -62,7 +63,10 @@ def as_function(fn):
 
 
 def make_step(item, modules):
-    """An item calls a method of a module, forward by default, or else the function fn."""
+    """An item calls a method of a module, forward by default, or else the function fn.
+    With a module, fn can also be the path of a function that takes it as first argument.
+    That is for modules of other libraries, which cannot get new methods.
+    """
     item = drop_null(item)
     module, fn = item.pop("module", None), item.pop("fn", None)
     names = {k: item.pop(k) for k in ("inputs", "output") if k in item}
@@ -75,7 +79,9 @@ def make_step(item, modules):
     if module not in modules:
         raise ValueError(f"{module} in a pipeline is not one of {sorted(modules)}.")
     target = modules[module]
-    if fn is not None and fn != "forward":
+    if callable(fn) or "." in (fn or ""):
+        target = functools.partial(as_function(fn), target)
+    elif fn is not None and fn != "forward":
         target = getattr(target, fn)
     return Step(BoundCall(module, target, **names), **item)
 

@@ -2,6 +2,9 @@ name: tests
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.14"]
     steps:
       - name: Check out Git repository
         uses: actions/checkout@v3
@@ -9,6 +12,7 @@ jobs:
         uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+          python-version: ${{ matrix.python }}
       - name: Install dependencies
         run: uv sync --locked --group examples
       - name: Run tests
