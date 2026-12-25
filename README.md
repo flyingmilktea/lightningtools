@@ -63,6 +63,16 @@ Items of a pipeline also take `freeze`, `start_step`, `cond` and `overwrite`, an
 `scale` and `start_step`. With `optimizers`, `repeat: 5` gives one of them 5 turns in a row,
 and `same_batch: true` at the top level runs all of them on every batch.
 
+To use a module of another library in your own way, set `fn` to the path of a function. It
+gets the module as its first argument, and the weights keep their names:
+
+```yaml
+model:
+  llm: {_target_: transformers.LlamaForCausalLM.from_pretrained, _args_: [my/model]}
+pipeline:
+  - {module: llm, fn: my_project.steps.forward}   # def forward(llm, tokens): ...
+```
+
 ### Stages
 
 A stage only has what is different from the main config. Dictionaries are merged, lists are
