@@ -62,10 +62,8 @@ class BaseLightningModule(L.LightningModule):
     def set_config(self, config):
         self.config = munch.munchify(config)
 
-    def forward(self, srcs, refs):
-        # TODO consider moving inference pipeline here
-        results_dict = self.lightning_module(srcs, refs)  # ty: ignore
-        return results_dict["out"].squeeze().cpu().numpy()
+    def forward(self, batch):
+        return self.pipelines["inference"](**batch, step=self.global_step)
 
     def training_step(self, batch, batch_idx):
         optimizer_idx = batch_idx % len(self.optimizer_idx_map)
@@ -156,7 +154,7 @@ class BaseLightningModule(L.LightningModule):
             try:
                 reporter.logging_disabled = True
                 try:
-                    model_inference_output = self.forward(first_data)  # ty: ignore
+                    model_inference_output = self.forward(first_data)
                 finally:
                     reporter.logging_disabled = logging_disabled
                 if model_inference_output is not None:

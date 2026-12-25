@@ -80,3 +80,14 @@ def test_validation_logging_survives_failed_inference(fit):
     data = torch.stack([dataset[i]["x"] for i in range(len(dataset))])
     expected = (module.g(data) ** 2).mean().item()
     assert trainer.callback_metrics["valid/loss"].item() == pytest.approx(expected)
+
+
+def test_log_eval_receives_inference_pipeline_output(fit):
+    outputs = []
+    module: Any = ToyModule()
+    module.log_eval = lambda batch, output, inference: outputs.append(inference)
+
+    fit(module, val=True)
+
+    assert len(outputs) == 1
+    assert outputs[0]["y_g"].shape == (1, 1)
