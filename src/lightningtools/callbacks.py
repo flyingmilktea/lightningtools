@@ -37,7 +37,7 @@ class OutlierDetector(Callback):
 
     @torch.no_grad()
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, *args, **kwargs):
-        if len(outputs) == 0:
+        if not outputs:
             return
         outputs = outputs["loss_dict"]
         self.find_and_log_outliers(trainer, outputs, batch)
@@ -46,6 +46,8 @@ class OutlierDetector(Callback):
     def on_validation_batch_end(
         self, trainer, pl_module, outputs, batch, *args, **kwargs
     ):
+        if not outputs:
+            return
         outputs = outputs["loss_dict"]
         self.find_and_log_outliers(trainer, outputs, batch)
 
