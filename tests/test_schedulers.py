@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 import torch
 from conftest import ToyModule
@@ -46,3 +48,21 @@ def test_plateau_schedulers_are_left_to_subclass(fit):
     trainer = fit(ToyModule(configure_schedulers=configure_schedulers), val=True)
 
     assert trainer.lr_scheduler_configs[0].scheduler.last_epoch == 0
+
+
+def test_resume_with_noam_lr(fit, tmp_path):
+    def configure_schedulers(optimizers):
+        return [{"scheduler": NoamLR(optimizers[0], 5), "interval": "step"}]
+
+    trainer = fit(ToyModule(configure_schedulers=configure_schedulers))
+    trainer.save_checkpoint(tmp_path / "last.ckpt")
+
+    resumed = fit(
+        ToyModule(configure_schedulers=configure_schedulers),
+        ckpt_path=tmp_path / "last.ckpt",
+        max_epochs=2,
+    )
+
+    scheduler: Any = resumed.lr_scheduler_configs[0].scheduler
+    assert scheduler.last_epoch == 40
+    assert scheduler.optimizer is resumed.optimizers[0]

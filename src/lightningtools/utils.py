@@ -49,12 +49,14 @@ class NoamLR(_LRScheduler):
         return {
             key: value
             for key, value in self.__dict__.items()
-            if key not in ["base_lrs"]
+            if key not in ["base_lrs", "optimizer"]
         }
 
     def load_state_dict(self, state_dict):
         # Override so that we can change the lr on resume
-        self.__dict__.update({k: v for k, v in state_dict.items() if k != "base_lrs"})
+        self.__dict__.update(
+            {k: v for k, v in state_dict.items() if k not in ["base_lrs", "optimizer"]}
+        )
 
 
 def gather_param_group(model_cfg, module_cache):
