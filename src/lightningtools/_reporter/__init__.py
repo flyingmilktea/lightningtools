@@ -29,12 +29,7 @@ class Reporter(L.Callback):
 
     @torch.no_grad()
     def delayed_report(self, name, tag=None, reducer=None, **kwargs):
-        if self.skip_log(tag):
-            return
-        if not (
-            self.trainer.global_step % self.trainer.log_every_n_steps == 0
-            or self.stage == "val"
-        ):
+        if self.skip_log(tag) or not self.is_log_step():
             return
         if name in self.delayed_report_storage:
             assert self.delayed_report_storage[name]["tag"] == tag
@@ -55,7 +50,8 @@ class Reporter(L.Callback):
     @torch.no_grad()
     def flush_delayed_report(self):
         for name, storage in self.delayed_report_storage.items():
-            self.report(name=name, **storage)
+            # already filtered when stored, global_step has advanced since then
+            self.write(name, **storage)
         self.delayed_report_storage.clear()
 
     @torch.no_grad()
@@ -63,9 +59,14 @@ class Reporter(L.Callback):
         # TODO: solve logged multiple times for multiple optimizer_idx
         if self.skip_log(tag):
             return
+        if tag in self.write_fns and not self.is_log_step():
+            return
+        self.write(name, *args, tag=tag, **kwargs)
+
+    def write(self, name, *args, tag=None, **kwargs):
+        args = list(recursive_map(clean_data_type, args))
+        kwargs = recursive_valmap(clean_data_type, kwargs)
         if tag not in self.write_fns:
-            args = list(recursive_map(clean_data_type, args))
-            kwargs = recursive_valmap(clean_data_type, kwargs)
             self.pl_module.log(
                 name,
                 *args,
@@ -74,12 +75,7 @@ class Reporter(L.Callback):
                 on_step=self.stage != "val",
                 on_epoch=self.stage == "val",
             )
-        elif (
-            self.trainer.global_step % self.trainer.log_every_n_steps == 0
-            or self.stage == "val"
-        ):
-            args = list(recursive_map(clean_data_type, args))
-            kwargs = recursive_valmap(clean_data_type, kwargs)
+        else:
             self.log_media_to_wandb(name, *args, tag=tag, **kwargs)
 
     @torch.no_grad()
@@ -93,13 +89,16 @@ class Reporter(L.Callback):
                 on_step=self.stage != "val",
                 on_epoch=self.stage == "val",
             )
-        elif (
-            self.trainer.global_step % self.trainer.log_every_n_steps == 0
-            or self.stage == "val"
-        ):
+        elif self.is_log_step():
             for name, kwargs in kwargs_dict.items():
                 kwargs = toolz.valmap(clean_data_type, kwargs)
                 self.log_media_to_wandb(name, tag=tag, **kwargs)
+
+    def is_log_step(self):
+        return (
+            self.stage == "val"
+            or self.trainer.global_step % self.trainer.log_every_n_steps == 0
+        )
 
     def skip_log(self, tag):
         if self.pl_module is None:
