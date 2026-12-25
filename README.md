@@ -42,6 +42,48 @@ uv run python -m lightningtools.trainer
 
 Use `model`, `lossfuncs` and `optimizer_order` for multiple optimizers or stages.
 
+## Deployment
+
+Write the inference pipeline of a checkpoint to a folder, using the same config as in
+training. This fails if the exported pipeline gives different results.
+
+```sh
+uv run python -m lightningtools.export last_ckpt=last.ckpt export.dir=deploy
+```
+
+Run it without the config, the model code or any training library:
+
+```python
+from lightningtools.runtime import load
+
+pipeline = load("deploy", device="cuda")
+logits = pipeline(image=images)["logits"]
+```
+
+Set a sampler for models that run in a loop, or write your own as a function, see
+[samplers.py](src/lightningtools/samplers.py). It goes next to `model` in the short
+config, or on an item of `inference_pipeline` in the full config:
+
+```yaml
+sampler:
+  _target_: lightningtools.samplers.autoregressive  # or euler for flow matching
+  _partial_: true
+  max_new_tokens: 128
+```
+
+Export options in the config:
+
+```yaml
+export:
+  dir: deploy
+  # inputs to trace with, at least 2 samples. Defaults to the first validation batch
+  example:
+    prompt: {_target_: torch.randint, high: 100, size: [2, 5]}
+  # dimensions that can change size, defaults to only the first one
+  dynamic:
+    tokens: [0, 1]
+```
+
 ## Setup
 
 `make install-dev`

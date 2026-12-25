@@ -1,0 +1,248 @@
+from functools import partial
+from typing import Any
+
+import munch
+import pytest
+import torch
+from hydra.utils import instantiate
+from omegaconf import OmegaConf
+
+from lightningtools import samplers
+from lightningtools.export import describe_sampler, export_pipeline, get_example
+from lightningtools.runtime import load
+from lightningtools.trainer import BaseLightningModule
+
+
+class Velocity(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.net = torch.nn.Linear(4 + 3 + 1, 4)
+        self.dropout = torch.nn.Dropout(0.5)
+
+    def forward(self, x, t, condition):
+        return self.dropout(self.net(torch.cat([x, condition, t[:, None]], 1)))
+
+
+class LanguageModel(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.embedding = torch.nn.Embedding(20, 8)
+        self.out = torch.nn.Linear(8, 20)
+
+    def forward(self, tokens):
+        return self.out(self.embedding(tokens).cumsum(1))
+
+
+def make_flow_module():
+    encoder, velocity, decoder, discriminator = (
+        torch.nn.Linear(5, 3),
+        Velocity(),
+        torch.nn.Linear(4, 6),
+        torch.nn.Linear(6, 777),
+    )
+    model = {
+        "modules": {
+            "encoder": {
+                "modules": {"encoder": encoder},
+                "methods": {"run": lambda text: {"condition": encoder(text)}},
+            },
+            "velocity": {
+                "modules": {"velocity": velocity},
+                "methods": {
+                    "run": lambda x, t, condition: {
+                        "velocity": velocity(x, t, condition)
+                    }
+                },
+            },
+            "decoder": {
+                "modules": {"decoder": decoder},
+                "methods": {"run": lambda sample: {"wav": decoder(sample)}},
+            },
+            "discriminator": {
+                "modules": {"discriminator": discriminator},
+                "methods": {},
+            },
+        },
+        "pipelines": {"default": {"main": []}},
+        "inference_pipeline": [
+            {"module": "encoder", "fn": "run"},
+            {
+                "module": "velocity",
+                "fn": "run",
+                "sampler": partial(samplers.euler, steps=4),
+            },
+            {"module": "decoder", "fn": "run"},
+        ],
+    }
+    return BaseLightningModule(munch.munchify(model))
+
+
+def make_simple_module(model, **kwargs):
+    return BaseLightningModule(
+        model, loss={"unused": lambda **kwargs: 0}, output="y", **kwargs
+    )
+
+
+def flow_inputs(batch):
+    return {"text": torch.randn(batch, 5), "noise": torch.randn(batch, 4)}
+
+
+def test_flow_matching_pipeline(tmp_path):
+    module = make_flow_module()
+    export_pipeline(module, flow_inputs(2), tmp_path / "deploy")
+    pipeline = load(tmp_path / "deploy")
+
+    inputs = flow_inputs(7)
+    for steps in ({}, {"steps": 11}):
+        with torch.no_grad():
+            expected = module(inputs | steps)["wav"]
+        torch.testing.assert_close(pipeline(**inputs, **steps)["wav"], expected)
+
+
+def test_only_used_weights_are_exported(tmp_path):
+    export_pipeline(make_flow_module(), flow_inputs(2), tmp_path / "deploy")
+
+    weights = {
+        file.stem: set(torch.export.load(file).state_dict)
+        for file in (tmp_path / "deploy").glob("*.pt2")
+    }
+    assert weights == {
+        "0_encoder": {"weights.encoder.weight", "weights.encoder.bias"},
+        "1_velocity": {"weights.velocity.net.weight", "weights.velocity.net.bias"},
+        "2_decoder": {"weights.decoder.weight", "weights.decoder.bias"},
+    }
+
+
+@pytest.mark.parametrize("temperature", [0, 1.0])
+def test_autoregressive_pipeline(tmp_path, temperature):
+    module = BaseLightningModule(
+        LanguageModel(),
+        output="logits",
+        loss={"unused": lambda **kwargs: 0},
+        sampler=partial(
+            samplers.autoregressive, max_new_tokens=10, temperature=temperature
+        ),
+    )
+    example = {"prompt": torch.randint(20, (2, 5))}
+    export_pipeline(module, example, tmp_path / "deploy", {"tokens": [0, 1]})
+
+    prompt = torch.randint(20, (3, 8))
+    torch.manual_seed(0)
+    with torch.no_grad():
+        expected = module({"prompt": prompt})["sample"]
+    torch.manual_seed(0)
+    actual = load(tmp_path / "deploy")(prompt=prompt)["sample"]
+
+    assert actual.shape == (3, 18)
+    assert torch.equal(actual, expected)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a gpu")
+def test_load_to_gpu(tmp_path):
+    export_pipeline(make_flow_module(), flow_inputs(2), tmp_path / "deploy")
+    inputs = flow_inputs(3)
+
+    expected = load(tmp_path / "deploy")(**inputs)["wav"]
+    actual = load(tmp_path / "deploy", device="cuda")(
+        **{k: v.cuda() for k, v in inputs.items()}
+    )["wav"]
+
+    assert actual.device.type == "cuda"
+    torch.testing.assert_close(actual.cpu(), expected, rtol=1e-4, atol=1e-5)
+
+
+def test_missing_input_is_reported(tmp_path):
+    export_pipeline(make_flow_module(), flow_inputs(2), tmp_path / "deploy")
+
+    with pytest.raises(KeyError, match=r"encoder needs \['text'\]"):
+        load(tmp_path / "deploy")(noise=torch.randn(2, 4))
+
+
+class FixedBatch(torch.nn.Module):
+    def forward(self, x):
+        return x * 2 if len(x) == 2 else x
+
+
+class Random(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def forward(self, x):
+        # traced value is baked in, so results differ from the first call
+        self.calls += 1
+        return x * self.calls
+
+
+@pytest.mark.parametrize(
+    ("model", "error"),
+    [(FixedBatch(), "marked .* as dynamic"), (Random(), "different results")],
+)
+def test_wrong_export_leaves_nothing_behind(tmp_path, model, error):
+    with pytest.raises(Exception, match=error):
+        export_pipeline(
+            make_simple_module(model), {"x": torch.randn(2, 3)}, tmp_path / "deploy"
+        )
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_existing_folder_is_not_overwritten(tmp_path):
+    (tmp_path / "notes.txt").touch()
+
+    with pytest.raises(FileExistsError):
+        export_pipeline(make_flow_module(), flow_inputs(2), tmp_path)
+
+
+def test_sampler_has_to_be_importable(tmp_path):
+    module = make_simple_module(
+        torch.nn.Linear(3, 3), inputs={"input": "x"}, sampler=lambda network, x: x
+    )
+
+    with pytest.raises(ValueError, match="importable"):
+        export_pipeline(module, {"x": torch.randn(2, 3)}, tmp_path / "deploy")
+
+
+def test_euler_integrates_constant_velocity():
+    def network(x, t, target) -> Any:
+        return {"velocity": target}
+
+    sample = samplers.euler(network, torch.zeros(2, 3), 5, target=torch.ones(2, 3))
+
+    torch.testing.assert_close(sample, torch.ones(2, 3))
+
+
+def test_autoregressive_stops_at_eos():
+    def network(tokens):
+        # counts up from the last token
+        return {"logits": torch.nn.functional.one_hot(tokens + 1, 10).float()}
+
+    sequence = samplers.autoregressive(network, torch.tensor([[1], [3]]), eos=5)
+
+    assert sequence.tolist() == [[1, 2, 3, 4, 5], [3, 4, 5, 5, 5]]
+
+
+def test_sampler_from_config():
+    sampler = instantiate(
+        {
+            "_target_": "lightningtools.samplers.euler",
+            "_partial_": True,
+            "steps": 4,
+        }
+    )
+
+    assert describe_sampler(sampler) == {
+        "target": "lightningtools.samplers.euler",
+        "kwargs": {"steps": 4},
+    }
+
+
+def test_example_from_config():
+    cfg = OmegaConf.create(
+        "{prompt: {_target_: torch.randint, high: 100, size: [2, 5]}}"
+    )
+
+    example = get_example(None, OmegaConf.create({"example": cfg}))
+
+    assert example["prompt"].shape == (2, 5)
+    assert example["prompt"].dtype == torch.int64

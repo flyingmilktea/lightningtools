@@ -9,69 +9,66 @@ OPTIMIZER_NAME = "main"
 RESERVED_LOSS_NAMES = {"loss"}  # used for the total
 
 
-def bind_inputs(name, fn, inputs=None):
-    """Call fn with values picked from the batch and previous outputs.
+class BoundCall:
+    """Calls fn with values picked from the batch and previous outputs, returns a dict.
 
     inputs maps argument names of fn to names of values. Without it, arguments are
-    matched by name.
+    matched by name. output names the result, default_output only does so if the result
+    is not a dict yet.
     """
-    if inputs:
-        required = optional = dict(inputs)
-        takes_everything = False
-    else:
-        # signature of a module itself is always (*args, **kwargs)
-        signature = inspect.signature(
-            fn.forward if isinstance(fn, torch.nn.Module) else fn
-        )
-        kinds = {k: p.kind for k, p in signature.parameters.items()}
-        takes_everything = inspect.Parameter.VAR_KEYWORD in kinds.values()
-        variadic = (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL)
-        optional = {k: k for k, kind in kinds.items() if kind not in variadic}
-        required = {
-            k: k
-            for k in optional
-            if signature.parameters[k].default is inspect.Parameter.empty
-        }
 
-    def call(**kwargs):
-        missing = [value for value in required.values() if value not in kwargs]
+    def __init__(self, name, fn, inputs=None, output=None, default_output=None):
+        self.name = name
+        self.fn = fn
+        self.output = output
+        self.default_output = default_output
+        self.takes_everything = False
+        if inputs:
+            self.inputs = dict(inputs)
+            self.required = set(self.inputs)
+            return
+        # signature of a module itself is always (*args, **kwargs)
+        parameters = inspect.signature(
+            fn.forward if isinstance(fn, torch.nn.Module) else fn
+        ).parameters.values()
+        self.takes_everything = any(p.kind is p.VAR_KEYWORD for p in parameters)
+        named = [
+            p for p in parameters if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
+        ]
+        self.inputs = {p.name: p.name for p in named}
+        self.required = {p.name for p in named if p.default is p.empty}
+
+    def select(self, values):
+        """The part of values that is used."""
+        if self.takes_everything:
+            return values
+        return {v: values[v] for v in self.inputs.values() if v in values}
+
+    def __call__(self, /, **values):
+        missing = [
+            v for k, v in self.inputs.items() if k in self.required and v not in values
+        ]
         if missing:
             raise KeyError(
-                f"{name} needs {missing}, but only {sorted(kwargs)} are available. "
+                f"{self.name} needs {missing}, but only {sorted(values)} are available. "
                 "Map its arguments with `inputs`."
             )
-        if takes_everything:
-            return fn(**kwargs)
-        return fn(**{k: kwargs[v] for k, v in optional.items() if v in kwargs})
-
-    return call
-
-
-def expand_model(model, inputs=None, output=None):
-    call = bind_inputs("model", model, inputs)
-
-    def run(**kwargs):
-        result = call(**kwargs)
-        if output is not None:
-            return {output: result}
+        if self.takes_everything:
+            result = self.fn(**values)
+        else:
+            result = self.fn(
+                **{k: values[v] for k, v in self.inputs.items() if v in values}
+            )
+        if self.output is not None:
+            return {self.output: result}
         if isinstance(result, dict):
             return result
-        raise TypeError("model does not return a dict, name its result with `output`.")
-
-    return run
-
-
-def expand_loss(name, fn, inputs=None):
-    call = bind_inputs(f"loss {name}", fn, inputs)
-
-    def run(**kwargs):
-        result = call(**kwargs)
-        return result if isinstance(result, dict) else {name: result}
-
-    return run
+        if self.default_output is not None:
+            return {self.default_output: result}
+        raise TypeError(f"{self.name} does not return a dict, name its result.")
 
 
-def expand_simple_config(model, loss, inputs=None, output=None):
+def expand_simple_config(model, loss, inputs=None, output=None, sampler=None):
     """Expand to the full model and lossfuncs config, with a single optimizer.
 
     loss maps names to either a function, or a dict of fn, inputs and scale.
@@ -84,7 +81,7 @@ def expand_simple_config(model, loss, inputs=None, output=None):
     modules = {
         "model": {
             "modules": {"model": model},
-            "methods": {"run": expand_model(model, inputs, output)},
+            "methods": {"run": BoundCall("model", model, inputs, output)},
         }
     }
     loss_functions = {}
@@ -93,7 +90,7 @@ def expand_simple_config(model, loss, inputs=None, output=None):
         fn = item.pop("fn")
         scale = item.pop("scale", 1)
         loss_functions[name] = {
-            "loss_fn": expand_loss(name, fn, **item),
+            "loss_fn": BoundCall(f"loss {name}", fn, default_output=name, **item),
             "scale": scale,
         }
         if isinstance(fn, torch.nn.Module):
@@ -105,7 +102,7 @@ def expand_simple_config(model, loss, inputs=None, output=None):
     model_cfg = {
         "modules": modules,
         "pipelines": {"default": {OPTIMIZER_NAME: pipeline}},
-        "inference_pipeline": pipeline,
+        "inference_pipeline": [{"module": "model", "fn": "run", "sampler": sampler}],
     }
     loss_cfg = {
         "loss_functions": loss_functions,

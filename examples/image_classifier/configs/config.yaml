@@ -55,3 +55,7 @@ trainer:
   logger:
     _target_: lightning.pytorch.loggers.CSVLogger
     save_dir: ${hydra:runtime.output_dir}
+
+# where lightningtools.export writes to
+export:
+  dir: export

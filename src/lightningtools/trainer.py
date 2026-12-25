@@ -38,9 +38,11 @@ class BaseLightningModule(L.LightningModule):
         inputs=None,
         output=None,
         loss=None,
+        sampler=None,
     ):
         """Takes either the full form (model, lossfuncs, optimizer_order, train_stage),
-        or the short form (model, loss, inputs, output) where model is a plain module.
+        or the short form (model, loss, inputs, output, sampler) where model is a plain
+        module.
 
         optimizer is a function from parameters to an optimizer. It replaces
         configure_optimizers when there is only one optimizer.
@@ -54,13 +56,17 @@ class BaseLightningModule(L.LightningModule):
                 )
             if train_stage != "default":
                 raise ValueError("train_stage needs the full config form.")
-            model, lossfuncs = expand_simple_config(model, loss, inputs, output)
+            model, lossfuncs = expand_simple_config(
+                model, loss, inputs, output, sampler
+            )
             logger.info(
                 f"expanded config: pipelines={model.pipelines}, "
                 f"losses={lossfuncs.loss_sets}"
             )
-        elif not (inputs is None and output is None and loss is None):
-            raise ValueError("inputs, output and loss need a plain module as model.")
+        elif any(x is not None for x in (inputs, output, loss, sampler)):
+            raise ValueError(
+                "inputs, output, loss and sampler need a plain module as model."
+            )
 
         if optimizer_order is None:
             optimizer_order = list(model.pipelines[train_stage])
@@ -82,12 +88,23 @@ class BaseLightningModule(L.LightningModule):
                 lossfuncs,
                 train_stage,
             )
+        # what lightningtools.export needs, start_step no longer matters after training
+        self.inference_steps = [
+            (
+                item["module"],
+                model.modules[item["module"]]["methods"][item["fn"]],
+                item.get("sampler"),
+            )
+            for item in model.inference_pipeline
+            if item.get("cond", True)
+        ]
         model, self.pipelines, self.param_group, buffers = build_module_pipeline(
             model,
             self.optimizer_idx_map,
             train_stage,
         )
 
+        self.module_names = list(model)
         for k, v in model.items():
             setattr(self, k, v)
             v.module = lambda: self
@@ -100,6 +117,9 @@ class BaseLightningModule(L.LightningModule):
 
     def set_config(self, config):
         self.config = munch.munchify(config)
+
+    def pipeline_modules(self):
+        return {k: getattr(self, k) for k in self.module_names}
 
     def forward(self, batch):
         return self.pipelines["inference"](**batch, step=self.global_step)
@@ -222,7 +242,7 @@ class BaseLightningModule(L.LightningModule):
         return [RichModelSummary(max_depth=4)]
 
 
-def load_pretrained_module(cfg):
+def load_pretrained_module(cfg, strict=False):
     """Build the module from config with weights, but no optimizer state, from last_ckpt."""
     module_cls: Any = hydra.utils.get_class(cfg.lightning_module["_target_"])
     params = {
@@ -230,7 +250,7 @@ def load_pretrained_module(cfg):
         for k, v in cfg.lightning_module.items()
         if k != "_target_"
     }
-    return module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=False)
+    return module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=strict)
 
 
 # registered on import since the lightning_trainer script calls main directly

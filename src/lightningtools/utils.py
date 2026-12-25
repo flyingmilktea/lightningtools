@@ -10,6 +10,8 @@ from loguru import logger
 from omegaconf import OmegaConf
 from torch.optim.lr_scheduler import _LRScheduler
 
+from lightningtools.runtime import call_sampler
+
 
 def compose(*funcs):
     def f(**kwargs):
@@ -82,6 +84,13 @@ def gather_param_group(model_cfg, module_cache):
     return param_group
 
 
+def add_sampler(module_fn, sampler):
+    def network(**kwargs):
+        return supply_kwargs(module_fn, kwargs)
+
+    return lambda **kwargs: call_sampler(sampler, network, kwargs)
+
+
 def build_pipeline_item(
     module,
     fn,
@@ -91,8 +100,11 @@ def build_pipeline_item(
     cond=True,
     enabled_optim=None,
     freeze=False,
+    sampler=None,
 ):
     module_fn = fn_cache[module][fn]
+    if sampler is not None:
+        module_fn = add_sampler(module_fn, sampler)
 
     def pipeline_item(
         module_fn, start_step, cond, optimizer_idx=None, freeze=False, **kwargs

@@ -1,17 +1,11 @@
-import csv
-import subprocess
-import sys
 from functools import partial
-from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
 
-from lightningtools.simple import bind_inputs
+from lightningtools.simple import BoundCall
 from lightningtools.trainer import BaseLightningModule
-
-EXAMPLES = Path(__file__).parent.parent / "examples"
 
 
 def mean_square(y, scale=1.0):
@@ -78,7 +72,7 @@ def test_keyword_only_arguments_are_bound():
     def fn(a, *, b=1):
         return a + b
 
-    assert bind_inputs("fn", fn)(a=1, b=5, unused=0) == 6
+    assert BoundCall("fn", fn, output="sum")(a=1, b=5, unused=0) == {"sum": 6}
 
 
 @pytest.mark.parametrize(
@@ -95,25 +89,3 @@ def test_keyword_only_arguments_are_bound():
 def test_ambiguous_config_is_rejected(overrides):
     with pytest.raises(ValueError):
         make_simple_module(**overrides)
-
-
-def test_image_classifier_example(tmp_path):
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "lightningtools.trainer",
-            f"hydra.run.dir={tmp_path}",
-            "+trainer.accelerator=cpu",
-        ],
-        cwd=EXAMPLES / "image_classifier",
-        check=True,
-        timeout=120,
-    )
-
-    (metrics,) = tmp_path.rglob("metrics.csv")
-    with open(metrics, encoding="utf8") as file:
-        losses = [float(r["valid/ce"]) for r in csv.DictReader(file) if r["valid/ce"]]
-    assert len(losses) == 3
-    # random guessing gives log(4) = 1.39
-    assert losses[-1] < 0.3
