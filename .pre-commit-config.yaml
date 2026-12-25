@@ -23,16 +23,13 @@ repos:
     hooks:
       - id: yamlfmt
 
-  - repo: https://github.com/charliermarsh/ruff-pre-commit
-    rev: v0.11.8
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: [--fix]
+      - id: ruff-format
 
-  - repo: https://github.com/psf/black
-    rev: 25.1.0
-    hooks:
-      - id: black
   - repo: https://github.com/astral-sh/uv-pre-commit
     rev: 0.7.3
     hooks:

@@ -6,10 +6,10 @@ import numpy as np
 import torch
 from lightning.pytorch.callbacks import Callback
 
-from lightningtools.scheduler import (  # noqa: F401 isort:skip # pylint:disable=unused-import
-    WarmerScheduler,
+from lightningtools.scheduler import (  # noqa: F401
     DynamicWarmerScheduler,
     SwitchDataLoaderScheduler,
+    WarmerScheduler,
 )
 
 

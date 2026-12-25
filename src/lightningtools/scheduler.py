@@ -1,5 +1,3 @@
-#!/usr/bin/env python3
-
 from itertools import accumulate
 
 from lightning.pytorch.callbacks import Callback

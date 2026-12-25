@@ -50,7 +50,7 @@ class BaseLightningModule(L.LightningModule):
 
         for k, v in model.items():
             setattr(self, k, v)
-            setattr(v, "module", lambda: self)
+            v.module = lambda: self
 
         for k, v in buffers.items():
             if torch.is_tensor(v):
@@ -140,7 +140,7 @@ class BaseLightningModule(L.LightningModule):
                     self.log_eval(  # ty: ignore
                         batch, model_output, model_inference_output
                     )
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - eval logging must not stop training
                 traceback.print_exc()
                 logger.error(e)
 

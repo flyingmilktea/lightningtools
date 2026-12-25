@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 import copy
 import inspect
 from collections.abc import Callable, Iterable
@@ -67,7 +66,7 @@ def gather_param_group(model_cfg, module_cache):
                 group_module_dict.update(model_cfg.modules[name]["modules"])
             param_group[k] = restartable(group_module_dict.parameters)()
         param_group_names: Any = OmegaConf.to_container(model_cfg.param_group)
-        modules_in_param_group = set(sum(param_group_names.values(), []))
+        modules_in_param_group = set().union(*param_group_names.values())
         non_moduleless_blocks = {
             k: v for k, v in model_cfg.modules.items() if len(v["modules"]) != 0
         }
@@ -216,7 +215,7 @@ def rgetattr(obj, attr, *args):
     return reduce(_getattr, [obj] + attr.split("."))
 
 
-class GeneratorRestartHandler(object):
+class GeneratorRestartHandler:
     def __init__(self, gen_func, argv, kwargv):
         self.gen_func = gen_func
         self.argv = copy.copy(argv)

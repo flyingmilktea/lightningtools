@@ -7,7 +7,7 @@ from scipy.io.wavfile import read
 
 
 def get_file_under_current_path(path, extension):
-    return sorted(list(Path(path).rglob("*." + extension)))
+    return sorted(Path(path).rglob("*." + extension))
 
 
 def load_wav(path):

@@ -106,9 +106,9 @@ class Reporter(L.Callback):
             return True
         if self.logging_disabled:
             return True
-        if self.stage == "val" and (not self.val_first_batch and tag in self.write_fns):
-            return True
-        return False
+        return (
+            self.stage == "val" and not self.val_first_batch and tag in self.write_fns
+        )
 
     @rank_zero_only
     def log_media_to_wandb(self, name, *args, tag, **kwargs):
