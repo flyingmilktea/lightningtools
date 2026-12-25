@@ -95,10 +95,12 @@ class Reporter(L.Callback):
                 self.log_media_to_wandb(name, tag=tag, **kwargs)
 
     def is_log_step(self):
-        return (
-            self.stage == "val"
-            or self.trainer.global_step % self.trainer.log_every_n_steps == 0
-        )
+        if self.stage == "val":
+            return True
+        # optimizers take turns on each step, log a full turn to cover all of them
+        num_optimizers = len(self.pl_module.optimizer_idx_map)
+        step_in_interval = self.trainer.global_step % self.trainer.log_every_n_steps
+        return step_in_interval < num_optimizers
 
     def skip_log(self, tag):
         if self.pl_module is None:
