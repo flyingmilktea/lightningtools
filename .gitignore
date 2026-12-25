@@ -1,61 +1,5 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-#   According to pypa/pipenv#598, it is recommended to include Pipfile.lock in version control.
-#   However, in case of collaboration, if having platform-specific dependencies or dependencies
-#   having no cross-platform support, pipenv may install dependencies that don't work, or not
-#   install all needed dependencies.
-#  Usually these files are written by a python script from a template
-#  before PyInstaller builds the exe, so as to inject date/other infos into it.
-# Byte-compiled / optimized / DLL files
-# C extensions
-# Celery stuff
-# Distribution / packaging
-# Django stuff:
-# Environments
-# Flask stuff:
-# IPython
-# Installer logs
-# Jupyter Notebook
-# PEP 582; used by e.g. github.com/David-OConnor/pyflow
-# PyBuilder
-# PyInstaller
-# Pyre type checker
-# Rope project settings
-# SageMath parsed files
-# Scrapy stuff:
-# Sphinx documentation
-# Spyder project settings
-# Translations
-# Unit test / coverage reports
-# mkdocs documentation
-# mypy
-# pipenv
-# pyenv
-#Pipfile.lock
 *$py.class
+*.bin
 *.cover
 *.egg
 *.egg-info/
@@ -80,16 +24,17 @@
 .ipynb_checkpoints
 .mypy_cache/
 .nox/
-.pdm-python
+.pybuilder/
 .pyre/
 .pytest_cache/
-.python-version
+.pytype/
 .ropeproject
+.ruff_cache
 .scrapy
 .spyderproject
 .spyproject
 .tox/
-.venv
+.venv/
 .webassets-cache
 /site
 ENV/
@@ -99,7 +44,9 @@ __pypackages__/
 build/
 celerybeat-schedule
 celerybeat.pid
+cover/
 coverage.xml
+cython_debug/
 db.sqlite3
 db.sqlite3-journal
 develop-eggs/
@@ -120,7 +67,6 @@ nosetests.xml
 parts/
 pip-delete-this-directory.txt
 pip-log.txt
-pip-wheel-metadata/
 profile_default/
 sdist/
 share/python-wheels/

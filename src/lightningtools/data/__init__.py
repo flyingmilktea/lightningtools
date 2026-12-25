@@ -1,6 +1,5 @@
 """Dataset for reconstruction scheme."""
 
-
 import lightning as L
 
 

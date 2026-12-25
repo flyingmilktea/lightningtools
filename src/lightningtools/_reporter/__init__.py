@@ -1,3 +1,5 @@
+from typing import Any
+
 import lightning as L
 import toolz
 import torch
@@ -7,8 +9,8 @@ from lightning.pytorch.utilities import rank_zero_only
 class Reporter(L.Callback):
     def __init__(self):
         self.write_fns = {}
-        self.trainer = None
-        self.pl_module = None
+        self.trainer: Any = None
+        self.pl_module: Any = None
         self.logging_disabled = False
         self.stage = None
         self.val_first_batch = False
@@ -64,7 +66,14 @@ class Reporter(L.Callback):
         if tag not in self.write_fns:
             args = list(recursive_map(clean_data_type, args))
             kwargs = recursive_valmap(clean_data_type, kwargs)
-            self.pl_module.log(name, *args, **kwargs, sync_dist=True, on_step=self.stage!='val', on_epoch=self.stage=='val')
+            self.pl_module.log(
+                name,
+                *args,
+                **kwargs,
+                sync_dist=True,
+                on_step=self.stage != "val",
+                on_epoch=self.stage == "val",
+            )
         elif (
             self.trainer.global_step % self.trainer.log_every_n_steps == 0
             or self.stage == "val"
@@ -78,7 +87,12 @@ class Reporter(L.Callback):
         if self.skip_log(tag):
             return
         if tag not in self.write_fns:
-            self.pl_module.log_dict(kwargs_dict, sync_dist=True, on_step=self.stage!='val', on_epoch=self.stage=='val')
+            self.pl_module.log_dict(
+                kwargs_dict,
+                sync_dist=True,
+                on_step=self.stage != "val",
+                on_epoch=self.stage == "val",
+            )
         elif (
             self.trainer.global_step % self.trainer.log_every_n_steps == 0
             or self.stage == "val"
@@ -92,10 +106,9 @@ class Reporter(L.Callback):
             return True
         if self.logging_disabled:
             return True
-        if self.stage == 'val' and (not self.val_first_batch and tag in self.write_fns):
+        if self.stage == "val" and (not self.val_first_batch and tag in self.write_fns):
             return True
         return False
-
 
     @rank_zero_only
     def log_media_to_wandb(self, name, *args, tag, **kwargs):

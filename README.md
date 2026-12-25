@@ -1,5 +1,5 @@
 # Lightning tools
-Customization on top of pytorch-lightning for quick and easy experimentations. Inspired by 
+Customization on top of pytorch-lightning for quick and easy experimentations. Inspired by
 
 1. [Speechbrain's](https://github.com/speechbrain/speechbrain) mixed yaml configuration, dependency injection and code customization approach.
 2. [Pytorch-lightning's](https://github.com/PyTorchLightning/pytorch-lightning) Modular approach.
@@ -11,6 +11,18 @@ Customization on top of pytorch-lightning for quick and easy experimentations. I
 - Pass by name, minimal pass by position
 - Functional and high composability
 - Dependency injection
+
+## Setup
+
+`make install-dev`
+
+## Linting and formatting
+
+`uv run pre-commit run --all-files`
+
+## Type checking
+
+`uv run ty check`
 
 ## TODO
 - [ ] Dataloader design is not as plug-and-play as expected

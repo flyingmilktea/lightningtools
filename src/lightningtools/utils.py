@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
+import copy
 import inspect
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from functools import partial, reduce
-import copy
+from typing import Any
 
 import torch
 from loguru import logger
@@ -56,6 +57,7 @@ class NoamLR(_LRScheduler):
         # Override so that we can change the lr on resume
         self.__dict__.update({k: v for k, v in state_dict.items() if k != "base_lrs"})
 
+
 def gather_param_group(model_cfg, module_cache):
     param_group = {}
     if hasattr(model_cfg, "param_group"):
@@ -64,9 +66,8 @@ def gather_param_group(model_cfg, module_cache):
             for name in v:
                 group_module_dict.update(model_cfg.modules[name]["modules"])
             param_group[k] = restartable(group_module_dict.parameters)()
-        modules_in_param_group = set(
-            sum(OmegaConf.to_container(model_cfg.param_group).values(), [])
-        )
+        param_group_names: Any = OmegaConf.to_container(model_cfg.param_group)
+        modules_in_param_group = set(sum(param_group_names.values(), []))
         non_moduleless_blocks = {
             k: v for k, v in model_cfg.modules.items() if len(v["modules"]) != 0
         }
@@ -214,6 +215,7 @@ def rgetattr(obj, attr, *args):
 
     return reduce(_getattr, [obj] + attr.split("."))
 
+
 class GeneratorRestartHandler(object):
     def __init__(self, gen_func, argv, kwargv):
         self.gen_func = gen_func
@@ -227,7 +229,9 @@ class GeneratorRestartHandler(object):
     def __next__(self):
         return next(self.local_copy)
 
-def restartable(g_func: callable) -> callable:
+
+def restartable(g_func: Callable) -> Callable:
     def tmp(*argv, **kwargv):
         return GeneratorRestartHandler(g_func, argv, kwargv)
+
     return tmp
