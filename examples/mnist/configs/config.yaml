@@ -1,0 +1,50 @@
+# checkpoint to start from, and whether to also continue its optimizer and epoch
+last_ckpt: null
+load_optimizer: false
+
+lightning_module:
+  _target_: lightningtools.trainer.BaseLightningModule
+  # any torch.nn.Module, _target_ is what to call and the rest are its arguments
+  model:
+    _target_: torch.nn.Sequential
+    _args_:
+      - {_target_: torch.nn.Conv2d, in_channels: 1, out_channels: 16, kernel_size: 3}
+      - {_target_: torch.nn.ReLU}
+      - {_target_: torch.nn.MaxPool2d, kernel_size: 2}
+      - {_target_: torch.nn.Conv2d, in_channels: 16, out_channels: 32, kernel_size: 3}
+      - {_target_: torch.nn.ReLU}
+      - {_target_: torch.nn.MaxPool2d, kernel_size: 2}
+      - {_target_: torch.nn.Flatten}
+      - {_target_: torch.nn.Linear, in_features: 800, out_features: 10}
+  # the argument `input` of the model is `image` in the batch
+  inputs: {input: image}
+  # the result of the model is available to losses as `logits`
+  output: logits
+  # arguments of the loss, logits and label, are matched by name
+  loss:
+    ce: ${get_method:mnist.cross_entropy}
+  optimizer:
+    _target_: torch.optim.AdamW
+    _partial_: true  # the parameters are added later
+    lr: 0.001
+
+data_module:
+  data_module:
+    _target_: lightningtools.data.DataModule
+    # arguments of iter_torch_batches in ray
+    train_dataloader: {batch_size: 128, local_shuffle_buffer_size: 10000}
+    val_dataloader: {batch_size: 256}
+    train_dataset: {_target_: mnist.make_dataset, split: train}
+    val_dataset: {_target_: mnist.make_dataset, split: test}
+
+# arguments of lightning.Trainer
+trainer:
+  _target_: lightning.Trainer
+  max_epochs: 3
+  logger:
+    _target_: lightning.pytorch.loggers.CSVLogger
+    save_dir: ${hydra:runtime.output_dir}
+  callbacks:
+    - _target_: lightning.pytorch.callbacks.ModelCheckpoint
+      dirpath: ${hydra:runtime.output_dir}
+      filename: last

@@ -48,6 +48,9 @@ dev = [
     "pytest>=9.2.0",
     "ruff==0.17.8", # keep in sync with .pre-commit-config.yaml
 ]
+examples = [
+    "datasets>=5.2.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

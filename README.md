@@ -12,6 +12,10 @@ Customization on top of pytorch-lightning for quick and easy experimentations. I
 - Functional and high composability
 - Dependency injection
 
+## Getting started
+
+The [MNIST example](examples/mnist) covers training, resuming, export and prediction.
+
 ## Usage
 
 One model and one optimizer only need a short config, no python code. See
