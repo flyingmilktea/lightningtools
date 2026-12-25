@@ -7,14 +7,20 @@ from typing import Any
 
 import pytest
 import torch
+from conftest import ToyModule
 from hydra import compose, initialize_config_dir
 from lightning.pytorch.callbacks import ModelCheckpoint
 from loguru import logger
+from omegaconf import OmegaConf
 
 from lightningtools.cli import adapt_override, build_data, check_config
 from lightningtools.export import export_pipeline
 from lightningtools.runtime import load
-from lightningtools.trainer import BaseLightningModule, build_module
+from lightningtools.trainer import (
+    BaseLightningModule,
+    build_module,
+    load_pretrained_module,
+)
 
 PROJECT = Path(__file__).parent / "project"
 
@@ -284,3 +290,47 @@ def test_default_checkpoint_has_a_fixed_name(tmp_path):
         .format_checkpoint_name({})
         .endswith("last.ckpt")
     )
+
+
+def test_checkpoint_of_the_old_form_loads(fit, tmp_path):
+    old: Any = ToyModule(("g",))
+    fit(old).save_checkpoint(tmp_path / "last.ckpt")
+    cfg = OmegaConf.create(
+        {
+            "last_ckpt": str(tmp_path / "last.ckpt"),
+            "model": {
+                "g": {
+                    "_target_": "torch.nn.Linear",
+                    "in_features": 4,
+                    "out_features": 1,
+                }
+            },
+            "pipeline": [{"module": "g", "inputs": {"input": "x"}, "output": "y"}],
+            "loss": {"l": {"fn": "torch.mean", "inputs": {"input": "y"}}},
+        }
+    )
+
+    module: Any = load_pretrained_module(cfg, strict=True)
+
+    assert torch.equal(module.g.weight, old.g.weight)
+
+
+class CustomModule(BaseLightningModule):
+    def __init__(self, extra, **kwargs):
+        super().__init__(**kwargs)
+        self.extra = extra
+
+
+def test_subclass_with_config_at_the_top_level(load_config):
+    cfg = load_config(
+        "classifier",
+        "+lightning_module._target_=test_config_form.CustomModule",
+        "+lightning_module.extra=3",
+    )
+    check_config(cfg)
+
+    module: Any = build_module(cfg)
+
+    assert isinstance(module, CustomModule)
+    assert module.extra == 3
+    assert module.optimizer_idx_map == ["main"]

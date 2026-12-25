@@ -16,35 +16,100 @@ Customization on top of pytorch-lightning for quick and easy experimentations. I
 
 The [MNIST example](examples/mnist) covers training, resuming, export and prediction.
 
+## Install
+
+| Install | For |
+| --- | --- |
+| `lightningtools` | Running exported models, only needs torch |
+| `lightningtools[train]` | Training |
+| `lightningtools[train,ray]` | Training with ray datasets |
+
 ## Usage
 
-One model and one optimizer only need a short config, no subclass. See the full
+Put the config in `configs/config.yaml` and run `lightning_trainer` from the folder that has
+`configs`. The simplest config has one model and one optimizer, see the full
 [MNIST config](examples/mnist/configs/config.yaml):
 
 ```yaml
-lightning_module:
-  _target_: lightningtools.trainer.BaseLightningModule
-  model: ...                  # any torch.nn.Module
-  inputs: {input: image}      # argument of the model: name in the batch
-  output: logits              # name for the result of the model
-  loss:
-    ce:
-      fn: ...                 # any function or module
-      inputs: {input: logits, target: label}
-  optimizer:
-    _target_: torch.optim.AdamW
-    _partial_: true
-    lr: 0.01
+model: {_target_: my_project.Classifier}
+inputs: {x: image}          # argument of the model: name in the batch
+output: logits              # name for the result of the model
+loss:
+  ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
+metrics:                    # same as loss, but not trained on
+  accuracy: my_project.metrics.accuracy
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 1e-3}
+
+data:
+  train: {_target_: datasets.load_dataset, path: my/dataset, split: train}
+  val: {_target_: datasets.load_dataset, path: my/dataset, split: validation}
+  batch_size: 128
+trainer: {max_epochs: 3}    # arguments of lightning.Trainer
 ```
 
-`inputs` can be left out when argument names already match. Run it with
+Losses and metrics are the path of a function. Arguments are matched by name with the
+batch and the outputs of the model, unless `inputs` says otherwise.
+
+| To | Add | Example |
+| --- | --- | --- |
+| Schedule the learning rate | `scheduler`, `scheduler_interval` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
+| Chain several modules | names in `model`, and `pipeline` | [chain.yaml](tests/project/configs/chain.yaml) |
+| Train diffusion or flow matching | `inference` with a sampler | [flow.yaml](tests/project/configs/flow.yaml) |
+| Generate tokens | `sampler` | [ar.yaml](tests/project/configs/ar.yaml) |
+| Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](tests/project/configs/gan.yaml) |
+| Train in stages | a file in `configs/stage` | [adversarial.yaml](tests/project/configs/stage/adversarial.yaml) |
+
+Items of a pipeline also take `freeze`, `start_step`, `cond` and `overwrite`, and losses take
+`scale` and `start_step`. With `optimizers`, `repeat: 5` gives one of them 5 turns in a row,
+and `same_batch: true` at the top level runs all of them on every batch.
+
+### Stages
+
+A stage only has what is different from the main config. Dictionaries are merged, lists are
+replaced, and `null` removes an entry. Add `- stage: null` to the end of `defaults` in the
+main config, then select one with
 
 ```sh
-cd examples/mnist
-uv run --group examples python -m lightningtools.trainer
+lightning_trainer stage=finetune last_ckpt=pretrain.ckpt
 ```
 
-Use `model`, `lossfuncs` and `optimizer_order` for multiple optimizers or stages.
+Changing `_target_` of an optimizer in a stage keeps its other old arguments.
+
+### Data
+
+`train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, ray
+datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
+to 255. `transform` is a function applied to each batch. All other options go to the loader.
+
+### Your own LightningModule
+
+```yaml
+lightning_module: {_target_: my_project.MyModule}
+```
+
+Inherit from `BaseLightningModule` to add things such as `log_eval`, and keep the rest of the
+config as it is. Arguments of your own go next to `_target_`.
+
+### Reporting from model code
+
+```python
+from lightningtools import reporter
+
+reporter.report("attention_entropy", entropy)
+reporter.report("sample", tag="audio", wav=wav)  # after reporter.register("audio", fn)
+```
+
+It does nothing in deployment. For your own `Trainer` with a plain `LightningModule`, add
+`lightningtools.ReporterCallback()` to its callbacks. Without lightning:
+
+```python
+from lightningtools import WandbWriter, reporter
+
+with reporter.run(WandbWriter(), log_every=50) as run:
+    for step, batch in enumerate(loader):
+        run.set_step(step)
+        loss = model(batch)
+```
 
 ## Deployment
 
@@ -52,7 +117,7 @@ Write the inference pipeline of a checkpoint to a folder, using the same config 
 training. This fails if the exported pipeline gives different results.
 
 ```sh
-uv run python -m lightningtools.export last_ckpt=last.ckpt export.dir=deploy
+lightning_export last_ckpt=last.ckpt export.dir=deploy
 ```
 
 Run it without the config, the model code or any training library:
@@ -65,14 +130,15 @@ logits = pipeline(image=images)["logits"]
 ```
 
 Set a sampler for models that run in a loop, or write your own as a function, see
-[samplers.py](src/lightningtools/samplers.py). It goes next to `model` in the short
-config, or on an item of `inference_pipeline` in the full config:
+[samplers.py](src/lightningtools/samplers.py). It goes next to `model`, or on an item of
+`inference`:
 
 ```yaml
 sampler:
   _target_: lightningtools.samplers.autoregressive  # or euler for flow matching
   _partial_: true
   max_new_tokens: 128
+  cache: cache  # optional, an output that the network takes back for the next token
 ```
 
 Export options in the config:
@@ -86,7 +152,31 @@ export:
   # dimensions that can change size, defaults to only the first one
   dynamic:
     tokens: [0, 1]
+  # steps that torch.export cannot handle. Saves weights, and needs the model code to run
+  fallback: [decoder]
 ```
+
+## Moving from the old config form
+
+Configs with `modules`, `methods` and `loss_sets` still work, with a warning. Checkpoints
+keep loading if modules keep their names.
+
+| Old | New |
+| --- | --- |
+| `lightning_module.model.modules` | `model`, with modules by name instead of factories |
+| `methods` | `fn: name_of_method` in items of a pipeline, `forward` by default |
+| `pipelines`, `loss_functions`, `loss_sets` | `pipeline` and `loss`, in `optimizers` if there are several |
+| `inference_pipeline` | `inference` |
+| `param_group`, `optimizer_order`, `configure_optimizers` | `optimizers`, with `params` and `repeat` |
+| `train_stage` | files in `configs/stage` |
+| `data_module.data_module` | `data` |
+
+Other changes:
+
+- Training needs `lightningtools[train]`, and `ray` if used.
+- `reporter` is not a callback anymore. `BaseLightningModule` and `lightning_trainer` add the
+  new one, otherwise use `ReporterCallback()`.
+- `nonechucks` and `hyperpyyaml` are not installed anymore, add them to your project if used.
 
 ## Setup
 
@@ -105,7 +195,6 @@ export:
 `uv run pytest`
 
 ## TODO
-- [ ] Dataloader design is not as plug-and-play as expected
 - [ ] Grouped batching based on data length.
 - [ ] Think of a shorter name
 - [ ] Enable multi-gpu processing

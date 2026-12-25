@@ -1,26 +1,25 @@
 from pathlib import Path
 
-import pytest
 import torch
-from hydra.utils import instantiate
+from hydra.utils import get_object
 from omegaconf import OmegaConf
 
-from lightningtools.cli import register_resolvers
+from lightningtools.trainer import build_module
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "mnist"
 
 
 def test_mnist_model_trains_on_one_batch(monkeypatch):
     """Without the dataset, which needs a download."""
-    pytest.importorskip("datasets", reason="needs the examples dependency group")
     monkeypatch.syspath_prepend(EXAMPLE)
-    register_resolvers()
     cfg = OmegaConf.load(EXAMPLE / "configs" / "config.yaml")
-    module = instantiate(cfg.lightning_module)
+    module = build_module(cfg)
     batch = {
-        "image": torch.rand(4, 1, 28, 28),
+        "image": torch.randint(256, (4, 1, 28, 28), dtype=torch.uint8),
         "label": torch.tensor([3, 1, 4, 1]),
     }
+
+    batch = get_object(cfg.data.transform)(batch)
 
     losses = []
     optimizer = module.configure_optimizers()[0]["optimizer"]
@@ -34,3 +33,4 @@ def test_mnist_model_trains_on_one_batch(monkeypatch):
 
     assert outputs["logits"].shape == (4, 10)
     assert losses[-1] < losses[0]
+    assert 0 <= module.metrics(**(batch | outputs))["accuracy"] <= 1
