@@ -118,6 +118,11 @@ class BoundCall:
                 **{k: values[v] for k, v in self.inputs.items() if v in values}
             )
         if self.output is not None:
+            if isinstance(result, Mapping) and self.output in result:
+                raise ValueError(
+                    f"{self.name} already returns a dict with `{self.output}` in it, "
+                    "remove `output`."
+                )
             return {self.output: result}
         if isinstance(result, Mapping):
             return dict(result)

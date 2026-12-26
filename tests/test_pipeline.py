@@ -168,3 +168,12 @@ def test_unknown_argument_in_inputs():
         BoundCall("ce", torch.nn.functional.cross_entropy, {"inputs": "logits"})
 
     BoundCall("any", lambda **kwargs: kwargs, {"inputs": "logits"})
+
+
+def test_output_of_a_function_that_already_names_it():
+    with pytest.raises(ValueError, match="augment already returns a dict with `x`"):
+        BoundCall("augment", lambda x: {"x": x}, output="x")(x=1)
+
+    # a dict can still be passed on as one value
+    call = BoundCall("encoder", lambda x: {"hidden": x}, output="features")
+    assert call(x=1) == {"features": {"hidden": 1}}
