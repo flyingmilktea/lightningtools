@@ -16,6 +16,7 @@ from lightningtools.pipeline import (
     VALIDATION,
     Loss,
     LossSet,
+    MetricSet,
     Node,
     Pipeline,
 )
@@ -45,7 +46,7 @@ class Plan:
     losses: dict[str, LossSet]
     order: list[str]
     inference: Pipeline | None = None
-    metrics: LossSet | None = None
+    metrics: MetricSet | None = None
     optimizers: dict[str, OptimizerConfig] = field(default_factory=dict)
     param_group: Any = None
     buffers: dict[str, Any] = field(default_factory=dict)
@@ -94,26 +95,46 @@ def make_node(item: Mapping[str, Any], modules: Mapping[str, torch.nn.Module]) -
     return Node(BoundCall(module, target, **names), **item)
 
 
+def make_named_call(
+    name: str, item: Any, modules: dict[str, torch.nn.Module], prefix: str
+) -> BoundCall:
+    """item is a function, or has fn, inputs and output. If it is a module, it is added to
+    modules, to move and save its weights.
+    """
+    if name == TOTAL:
+        raise ValueError(f"{name} is the name of the total, rename that {prefix}.")
+    item = drop_null(item) if isinstance(item, Mapping) else {"fn": item}
+    fn = as_function(item.pop("fn"))
+    if isinstance(fn, torch.nn.Module):
+        modules[f"{prefix}_{name}"] = fn
+    return BoundCall(f"{prefix} {name}", fn, default_output=name, **item)
+
+
 def make_losses(
     config: Mapping[str, Any] | None,
     modules: dict[str, torch.nn.Module],
     prefix: str = "loss",
 ) -> list[Loss]:
-    """config maps names to a function, or to fn, inputs, scale and start_step. Losses
-    that are modules are added to modules, to move and save their weights.
-    """
+    """Losses also take scale and start_step."""
     losses = []
     for name, item in drop_null(config).items():
-        if name == TOTAL:
-            raise ValueError(f"{name} is the name of the total, rename that loss.")
-        item = drop_null(item) if isinstance(item, Mapping) else {"fn": item}
-        fn = as_function(item.pop("fn"))
-        if isinstance(fn, torch.nn.Module):
-            modules[f"{prefix}_{name}"] = fn
-        options = {k: item.pop(k) for k in ("scale", "start_step") if k in item}
-        call = BoundCall(f"{prefix} {name}", fn, default_output=name, **item)
-        losses.append(Loss(call, **options))
+        options = {}
+        if isinstance(item, Mapping):
+            item = drop_null(item)
+            options = {k: item.pop(k) for k in ("scale", "start_step") if k in item}
+        losses.append(Loss(make_named_call(name, item, modules, prefix), **options))
     return losses
+
+
+def make_metrics(
+    config: Mapping[str, Any] | None, modules: dict[str, torch.nn.Module]
+) -> list[BoundCall]:
+    metrics = []
+    for name, item in drop_null(config).items():
+        extra = {"scale", "start_step"} & set(item if isinstance(item, Mapping) else ())
+        reject(extra, f"{sorted(extra)} of metric {name} are only for losses.")
+        metrics.append(make_named_call(name, item, modules, "metric"))
+    return metrics
 
 
 def make_plan(
@@ -185,7 +206,7 @@ def make_plan(
 
     first = plan.order[0]
     plan.losses[VALIDATION] = LossSet(plan.losses[first].losses)
-    plan.metrics = LossSet(make_losses(metrics, modules, "metric"))
+    plan.metrics = MetricSet(make_metrics(metrics, modules))
     names = {x.call.name.split(" ", 1)[1] for x in plan.losses[first].losses}
     clash = names & set(drop_null(metrics))
     reject(clash, f"{sorted(clash)} are both a loss and a metric, rename one.")

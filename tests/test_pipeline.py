@@ -5,7 +5,14 @@ import torch
 from loguru import logger
 
 from lightningtools.binding import BoundCall, MissingInputError
-from lightningtools.pipeline import Loss, LossSet, Node, Pipeline, check_batch
+from lightningtools.pipeline import (
+    Loss,
+    LossSet,
+    MetricSet,
+    Node,
+    Pipeline,
+    check_batch,
+)
 
 
 @pytest.fixture
@@ -125,3 +132,19 @@ def test_keyword_only_arguments_are_bound():
         return a + b
 
     assert BoundCall("fn", fn, output="sum")(a=1, b=5, unused=0) == {"sum": 6}
+
+
+def test_metrics_do_not_see_each_other():
+    metrics = MetricSet(
+        [
+            BoundCall("metric x", lambda x: x + 1, default_output="x"),
+            BoundCall("metric y", lambda x: x + 1, default_output="y"),
+        ]
+    )
+    assert metrics(x=1) == {"x": 2, "y": 2}
+
+
+def test_metric_with_missing_input_is_named():
+    metrics = MetricSet([BoundCall("metric m", lambda y: y, default_output="m")])
+    with pytest.raises(KeyError, match="metric m needs .*'y'"):
+        metrics(x=1)

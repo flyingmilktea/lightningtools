@@ -36,7 +36,7 @@ inputs: {x: image}          # argument of the model: name in the batch
 output: logits              # name for the result of the model
 loss:
   ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
-metrics:                    # same as loss, but not trained on
+metrics:                    # logged, but not trained on
   accuracy: my_project.metrics.accuracy
 optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 1e-3}
 

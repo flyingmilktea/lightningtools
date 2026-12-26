@@ -150,6 +150,28 @@ class Loss:
         return {k: v * self.scale for k, v in self.call(**values).items()}
 
 
+class MetricSet:
+    """Computes named metrics, which are logged next to the losses."""
+
+    def __init__(self, metrics: Iterable[BoundCall]):
+        self.metrics = list(metrics)
+        self.warnings = OverwriteWarnings()
+
+    def __call__(
+        self, /, step: int = 0, skipped: dict[str, str] | None = None, **values: Any
+    ) -> dict[str, Any]:
+        results: dict[str, Any] = {}
+        for metric in self.metrics:
+            try:
+                result = metric(**values, step=step)
+            except MissingInputError as error:
+                raise explain_missing(error, skipped) from None
+            hint = "another metric has returned."
+            self.warnings.check(metric.name, result, results, hint)
+            results |= result
+        return results
+
+
 class LossSet:
     """Computes named losses. In the old config form, they also see previous losses."""
 

@@ -308,6 +308,11 @@ def make_module(**overrides) -> Any:
         ({"model": {"a": 1}}, r"check \['a'\]"),
         ({"model": {"trainer": torch.nn.Identity()}}, "a in a pipeline"),
         ({"metrics": {"l": lambda z: z.mean()}}, "both a loss and a metric"),
+        ({"metrics": {"loss": lambda z: z.mean()}}, "rename that metric"),
+        (
+            {"metrics": {"m": {"fn": lambda z: z.mean(), "scale": 2}}},
+            r"\['scale'\] of metric m are only for losses",
+        ),
         ({"optimizers": {"g": {}}}, "cannot be combined with `optimizers`"),
         ({"loss": {"l": torch.nn.MSELoss}}, "is not a function"),
         (
