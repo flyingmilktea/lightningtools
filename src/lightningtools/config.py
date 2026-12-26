@@ -1,15 +1,16 @@
 """Turns the config of a module into pipelines, losses and optimizers."""
 
 import functools
+import inspect
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 import torch
 from hydra.utils import get_object
 from loguru import logger
 
-from lightningtools.binding import BoundCall
+from lightningtools.binding import BoundCall, suggest
 from lightningtools.pipeline import (
     INFERENCE,
     TOTAL,
@@ -37,6 +38,15 @@ class OptimizerConfig:
     params: list | None = None  # names of modules, or None for everything
 
 
+# what can be set for each entry in the config
+CALL_OPTIONS = {"fn", "inputs", "output"}
+LOSS_OPTIONS = CALL_OPTIONS | {"scale", "start_step"}
+NODE_OPTIONS = CALL_OPTIONS | {"module"} | set(inspect.signature(Node).parameters)
+NODE_OPTIONS -= {"call"}
+OPTIMIZER_OPTIONS = {x.name for x in fields(OptimizerConfig)}
+OPTIMIZER_OPTIONS |= {"pipeline", "loss", "repeat"}
+
+
 @dataclass
 class Plan:
     """What BaseLightningModule runs. Losses and pipelines are by name of optimizer."""
@@ -61,6 +71,14 @@ def reject(condition: Any, message: str) -> None:
         raise ValueError(message)
 
 
+def check_options(item: Iterable[str], allowed: Iterable[str], name: str) -> None:
+    for key in item:
+        if key not in allowed:
+            match = suggest(str(key), allowed)
+            hint = f"did you mean `{match}`?" if match else f"only {sorted(allowed)}."
+            raise ValueError(f"{name} has no option `{key}`, {hint}")
+
+
 def as_function(fn: Any) -> Callable[..., Any]:
     if isinstance(fn, str):
         fn = get_object(fn)
@@ -76,6 +94,8 @@ def make_node(item: Mapping[str, Any], modules: Mapping[str, torch.nn.Module]) -
     That is for modules of other libraries, which cannot get new methods.
     """
     item = drop_null(item)
+    name = item.get("module") or item.get("fn")
+    check_options(item, NODE_OPTIONS, f"pipeline node {name}")
     module, fn = item.pop("module", None), item.pop("fn", None)
     names = {k: item.pop(k) for k in ("inputs", "output") if k in item}
     if module is None:
@@ -103,6 +123,9 @@ def make_named_call(
     if name == TOTAL:
         raise ValueError(f"{name} is the name of the total, rename that {prefix}.")
     item = drop_null(item) if isinstance(item, Mapping) else {"fn": item}
+    check_options(item, CALL_OPTIONS, f"{prefix} {name}")
+    if "fn" not in item:
+        raise ValueError(f"{prefix} {name} needs `fn`, the path of a function.")
     fn = as_function(item.pop("fn"))
     if isinstance(fn, torch.nn.Module):
         modules[f"{prefix}_{name}"] = fn
@@ -120,6 +143,7 @@ def make_losses(
         options = {}
         if isinstance(item, Mapping):
             item = drop_null(item)
+            check_options(item, LOSS_OPTIONS, f"{prefix} {name}")
             options = {k: item.pop(k) for k in ("scale", "start_step") if k in item}
         losses.append(Loss(make_named_call(name, item, modules, prefix), **options))
     return losses
@@ -190,6 +214,7 @@ def make_plan(
     params = dict(modules)  # without modules of losses
     for name, config in optimizers.items():
         config = drop_null(config)
+        check_options(config, OPTIMIZER_OPTIONS, f"optimizer {name}")
         interval = config.get("scheduler_interval")
         reject(
             interval not in (None, "step", "epoch"),

@@ -106,11 +106,20 @@ class Node:
             return call_sampler(self.sampler, self.call, values)
 
 
-def explain_missing(error, skipped):
-    if not skipped:
-        return error
-    reasons = ", ".join(f"{name} {reason}" for name, reason in skipped.items())
-    return MissingInputError(f"{error} Note that {reasons}.")
+def explain_missing(
+    error: MissingInputError, skipped: Iterable[tuple[Node, str]] | None
+) -> MissingInputError:
+    """Mention the skipped nodes that may be the reason."""
+    notes = []
+    for node, reason in skipped or ():
+        if node.call.output in error.missing:
+            notes.append(f" Note that {node.name} {reason}.")
+        elif node.call.output is None and not error.is_misspelled:
+            # it returns names that are not known yet
+            notes.append(
+                f" If it comes from {node.name}, note that {node.name} {reason}."
+            )
+    return MissingInputError(f"{error}{''.join(notes)}", error.missing)
 
 
 class Pipeline:
@@ -120,7 +129,7 @@ class Pipeline:
         self.nodes = list(nodes)
         self.optimizer_names = optimizer_names
         self.warnings = OverwriteWarnings()
-        self.skipped: dict[str, str] = {}
+        self.skipped: list[tuple[Node, str]] = []
 
     def __call__(
         self, /, step: int = 0, optimizer_idx: int | None = None, **batch: Any
@@ -130,10 +139,10 @@ class Pipeline:
         )
         context = {"step": step, "optimizer_idx": optimizer_idx}
         outputs: dict[str, Any] = {}
-        self.skipped = {}
+        self.skipped = []
         for node in self.nodes:
             if reason := node.skip_reason(step, optimizer):
-                self.skipped[node.name] = reason
+                self.skipped.append((node, reason))
                 continue
             values = batch | outputs | context
             try:
@@ -169,7 +178,11 @@ class MetricSet:
         self.warnings = OverwriteWarnings()
 
     def __call__(
-        self, /, step: int = 0, skipped: dict[str, str] | None = None, **values: Any
+        self,
+        /,
+        step: int = 0,
+        skipped: Iterable[tuple[Node, str]] | None = None,
+        **values: Any,
     ) -> dict[str, Any]:
         results: dict[str, Any] = {}
         for metric in self.metrics:
@@ -191,7 +204,11 @@ class LossSet:
         self.warnings = OverwriteWarnings()
 
     def __call__(
-        self, /, step: int = 0, skipped: dict[str, str] | None = None, **values: Any
+        self,
+        /,
+        step: int = 0,
+        skipped: Iterable[tuple[Node, str]] | None = None,
+        **values: Any,
     ) -> dict[str, Any]:
         results: dict[str, Any] = {}
         for loss in self.losses:

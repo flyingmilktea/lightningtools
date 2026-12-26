@@ -23,6 +23,7 @@ from lightningtools.cli import (
     build_data,
     build_trainer,
     check_config,
+    check_names,
 )
 from lightningtools.export import export_pipeline, load_module
 from lightningtools.loading import build_module, load_pretrained_module
@@ -338,6 +339,19 @@ def make_module(**overrides) -> Any:
         ),
         ({"optimizers": {"g": {}}}, "cannot be combined with `optimizers`"),
         ({"loss": {"l": torch.nn.MSELoss}}, "is not a function"),
+        ({"loss": {"l": {"inputs": {"z": "y"}}}}, "loss l needs `fn`"),
+        (
+            {"loss": {"l": {"fn": lambda z: z, "scales": 2}}},
+            "loss l has no option `scales`, did you mean `scale`",
+        ),
+        (
+            {"metrics": {"m": {"fn": lambda z: z, "input": {}}}},
+            "metric m has no option `input`, did you mean `inputs`",
+        ),
+        (
+            {"pipeline": [{"module": "a", "training_only": True}]},
+            "node a has no option `training_only`, did you mean `train_only`",
+        ),
         ({"scheduler_interval": "steps"}, "is `step` or `epoch`, not `steps`"),
         (
             {
@@ -743,6 +757,26 @@ def test_resuming_with_max_epochs_as_the_number_of_new_ones(tmp_path):
 def test_stage_in_defaults_and_on_the_command_line(tmp_path):
     with pytest.raises(AssertionError, match="Remove it from `defaults`"):
         run("staged", tmp_path, "stage=sgd")
+
+
+@pytest.mark.parametrize(
+    ("override", "suggestion"),
+    [
+        ("+metric={accuracy: toy.accuracy}", "metrics"),
+        ("+print_result=true", "print_results"),
+    ],
+)
+def test_misspelled_setting_is_rejected(load_config, override, suggestion):
+    cfg = load_config("classifier", "~metrics", override)
+
+    with pytest.raises(ValueError, match=f"did you mean `{suggestion}`"):
+        check_names(cfg)
+
+
+def test_own_settings_are_accepted(load_config):
+    cfg = load_config("classifier", "+project_name=a", "+losses={}", "+lr=1")
+
+    check_names(cfg)
 
 
 WARMUP = (

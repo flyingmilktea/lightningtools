@@ -1,15 +1,28 @@
 """Calls functions with arguments picked by name. Only depends on torch."""
 
+import difflib
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import torch
 
 
 class MissingInputError(KeyError):
+    def __init__(
+        self, message: str, missing: Iterable[str] = (), is_misspelled: bool = False
+    ):
+        super().__init__(message)
+        self.missing = list(missing)
+        self.is_misspelled = is_misspelled
+
     def __str__(self):
         return self.args[0]  # KeyError would show it quoted
+
+
+def suggest(name: str, names: Iterable[str]) -> str | None:
+    """The one of names that is probably meant."""
+    return next(iter(difflib.get_close_matches(name, map(str, names), 1)), None)
 
 
 class BoundCall:
@@ -54,6 +67,19 @@ class BoundCall:
         self.takes_everything = not inputs and any(
             p.kind is p.VAR_KEYWORD for p in parameters
         )
+        names = {p.name for p in parameters if p.kind is not p.VAR_POSITIONAL}
+        if not any(p.kind is p.VAR_KEYWORD for p in parameters):
+            for argument in self.inputs:
+                if argument not in names:
+                    match = suggest(argument, names)
+                    raise ValueError(
+                        f"{name} does not take `{argument}`, which is set in `inputs`, "
+                        + (
+                            f"did you mean `{match}`?"
+                            if match
+                            else f"only {sorted(names)}."
+                        )
+                    )
         for p in parameters:
             if p.kind in (p.VAR_KEYWORD, p.VAR_POSITIONAL) or p.name in self.inputs:
                 continue
@@ -77,9 +103,13 @@ class BoundCall:
             v for k, v in self.inputs.items() if k in self.required and v not in values
         ]
         if missing:
+            matches = [m for v in missing if (m := suggest(v, values))]
             raise MissingInputError(
                 f"{self.name} needs {missing}, but only {sorted(values)} are available. "
-                "Map its arguments with `inputs`."
+                + (f"Did you mean {matches}?" if matches else "")
+                + ("" if matches else "Map its arguments with `inputs`."),
+                missing,
+                bool(matches),
             )
         if self.takes_everything:
             result = self.fn(**values)

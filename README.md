@@ -71,6 +71,9 @@ loss:
 | Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](tests/project/configs/gan.yaml) |
 | Train in stages | a file in `configs/stage` | [adversarial.yaml](tests/project/configs/stage/adversarial.yaml) |
 
+A misspelled setting is an error, also at the top level if it looks like one of ours. Other
+settings at the top level are left to your project.
+
 To log the learning rate, add
 `{_target_: lightning.pytorch.callbacks.LearningRateMonitor}` to `callbacks` of the trainer.
 

@@ -86,9 +86,13 @@ def test_missing_input_mentions_skipped_steps():
 
 def test_loss_mentions_skipped_steps():
     losses = LossSet([Loss(BoundCall("loss l", lambda y: y, default_output="l"))])
+    encoder = Node(BoundCall("encoder", lambda x: x, output="y"))
+    other = Node(BoundCall("other", lambda x: x, output="z"))
+    reason = "is disabled by cond"
 
-    with pytest.raises(MissingInputError, match="Note that encoder is disabled"):
-        losses(x=1, skipped={"encoder": "is disabled by cond"})
+    with pytest.raises(MissingInputError, match="Note that encoder is disabled") as e:
+        losses(x=1, skipped=[(encoder, reason), (other, reason)])
+    assert "other" not in str(e.value)  # its output is not what is missing
 
 
 def test_losses_do_not_replace_data(messages):
@@ -144,3 +148,23 @@ def test_metric_with_missing_input_is_named():
     metrics = MetricSet([BoundCall("metric m", lambda y: y, default_output="m")])
     with pytest.raises(KeyError, match="metric m needs .*'y'"):
         metrics(x=1)
+
+
+def test_misspelled_input_is_suggested():
+    """Instead of blaming nodes that were skipped."""
+    pipeline = Pipeline(
+        [
+            Node(BoundCall("augment", lambda x: {"x": x}), train_only=True),
+            Node(BoundCall("loss", lambda label: {"y": label})),
+        ]
+    )
+
+    with pytest.raises(MissingInputError, match=r"mean \['labels'\]\?$"):
+        pipeline(x=1, labels=2)
+
+
+def test_unknown_argument_in_inputs():
+    with pytest.raises(ValueError, match="does not take `inputs`.* mean `input`"):
+        BoundCall("ce", torch.nn.functional.cross_entropy, {"inputs": "logits"})
+
+    BoundCall("any", lambda **kwargs: kwargs, {"inputs": "logits"})

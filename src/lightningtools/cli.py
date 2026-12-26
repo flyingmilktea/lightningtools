@@ -3,6 +3,7 @@
 import lightningtools._train_extra  # noqa: F401
 
 # isort: split
+import difflib
 import functools
 import inspect
 import logging
@@ -29,6 +30,7 @@ from lightningtools._notes import add_note
 from lightningtools.data import DataModule
 from lightningtools.loading import (
     CLIPPING_KEYS,
+    MODULE_KEYS,
     build_module,
     ignore_pickled_optimizers,
     load_pretrained_module,
@@ -41,6 +43,16 @@ CHECKPOINT_OPTIONS: dict[str, Any] = (
     if "save_on_exception" in inspect.signature(ModelCheckpoint).parameters
     else {}
 )
+TOP_LEVEL_KEYS = MODULE_KEYS | {
+    "data",
+    "trainer",
+    "lightning_module",
+    "last_ckpt",
+    "load_optimizer",
+    "seed",
+    "ray",
+    "export",
+}
 
 
 def register_resolvers():
@@ -89,6 +101,7 @@ def hydra_entry_point(run):
     def quiet_run(cfg):
         quiet_libraries()
         drop_replaced_arguments(cfg)
+        check_names(cfg)
         return run(cfg)
 
     @functools.wraps(run)
@@ -128,6 +141,21 @@ def init_ray(options=None):
             "log_to_driver": False,
         }
         ray.init(**(defaults | dict(options or {})))
+
+
+def check_names(cfg):
+    """Projects can have settings of their own at the top level, so only names that look
+    like a misspelled one are an error. They would be ignored otherwise.
+    """
+    if "model" in (cfg.get("lightning_module") or {}):
+        return
+    unused = [str(key) for key in TOP_LEVEL_KEYS if key not in cfg]
+    for key in set(map(str, cfg)) - TOP_LEVEL_KEYS:
+        if match := difflib.get_close_matches(key, unused, 1, cutoff=0.85):
+            raise ValueError(
+                f"`{key}` in the config is not used, did you mean `{match[0]}`? "
+                "Give it another name if it is a setting of your own."
+            )
 
 
 def check_config(cfg):
