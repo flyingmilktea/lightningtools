@@ -4,12 +4,15 @@ import sys
 import time
 
 import torch
-from lightning.pytorch.callbacks import Callback
+from lightning.pytorch.callbacks import Callback, ModelSummary
 from loguru import logger
+
+from lightningtools.summary import describe_run, format_rows
 
 
 class ConsoleResults(Callback):
-    """Keeps the total loss in the progress bar. With print_results, also prints a line
+    """Prints what is going to run, unless enable_model_summary of the trainer is off, and
+    keeps the total loss in the progress bar. With print_results, also prints a line
     after validation, or after each epoch if there is no validation. BaseLightningModule
     adds it itself.
     """
@@ -25,6 +28,11 @@ class ConsoleResults(Callback):
 
     def on_fit_start(self, trainer, pl_module):
         self.trained = False
+        if trainer.is_global_zero and any(
+            isinstance(callback, ModelSummary) for callback in trainer.callbacks
+        ):
+            # on its own lines, also after the time and place of a log message
+            self.write("\n" + format_rows(describe_run(pl_module, trainer)), pl_module)
 
     def on_fit_end(self, trainer, pl_module):
         if trainer.ckpt_path is not None and not self.trained:
@@ -76,7 +84,11 @@ class ConsoleResults(Callback):
         message = (
             f"epoch {trainer.current_epoch}, step {trainer.global_step}: {results}"
         )
-        if trainer.progress_bar_callback is not None and sys.stderr.isatty():
+        self.write(message, pl_module)
+
+    def write(self, message, pl_module):
+        bar = pl_module.trainer.progress_bar_callback
+        if bar is not None and sys.stderr.isatty():
             # anything else would be printed into the bar
             pl_module.print(message)
         else:

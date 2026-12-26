@@ -116,7 +116,7 @@ def test_progress_bar_ends_with_the_last_loss(fit, names):
 @pytest.mark.parametrize(
     ("options", "depths"),
     [
-        ({}, [4]),
+        ({}, [1]),
         ({"callbacks": [RichModelSummary(max_depth=2)]}, [2]),
         ({"enable_model_summary": False}, []),
     ],
