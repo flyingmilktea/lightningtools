@@ -1,27 +1,137 @@
 import csv
 from collections import defaultdict
+from collections.abc import Iterable
+from itertools import accumulate
 from pathlib import Path
 
 import numpy as np
 import torch
 from lightning.pytorch.callbacks import Callback
 
-from lightningtools.scheduler import (  # noqa: F401 isort:skip # pylint:disable=unused-import
-    WarmerScheduler,
-    DynamicWarmerScheduler,
-    SwitchDataLoaderScheduler,
-)
+from lightningtools.utils import rgetattr, rsetattr
+
+
+class WarmerScheduler(Callback):
+    def __init__(self, attribute: str, warmup_steps: int, start_step: int = 0):
+        super().__init__()
+        self.attribute = attribute
+        self.start_step = start_step
+        self.warmup_steps = warmup_steps
+
+    def on_train_batch_end(self, trainer, pl_module, *args, **kwargs):
+        new_val = self.get_value(trainer.global_step)
+        setattr(pl_module, self.attribute, new_val)
+        pl_module.log(f"warmer/{self.attribute}", new_val, on_step=True)
+
+    def get_value(self, global_step: int) -> float:
+        val = (global_step - self.start_step) / self.warmup_steps
+        return min(max(val, 0), 1)
+
+
+class DynamicWarmerScheduler(Callback):
+    MODES = ("increase_when_above", "increase_when_below")
+
+    def __init__(
+        self,
+        attribute: str,
+        monitor: str,
+        increase_rate: float,
+        decay_rate: float,
+        threshold: float,
+        init_value: float,
+        start_step: int = 0,
+        max_value: float | None = None,
+        mode: str = "increase_when_above",
+    ):
+        super().__init__()
+        self.attribute = attribute
+        self.monitor = monitor
+        self.start_step = start_step
+        self.increase_rate = increase_rate
+        self.decay_rate = decay_rate
+        self.threshold = threshold
+        self.init_value = init_value
+        self.max_value = max_value
+        if mode not in self.MODES:
+            raise ValueError(f"{mode} is not a mode in {self.MODES}")
+        self.mode = mode
+
+    def on_train_batch_end(self, trainer, pl_module, *args, **kwargs):
+        logs = trainer.callback_metrics
+        new_val = self.get_value(
+            rgetattr(pl_module, self.attribute),
+            logs.get(self.monitor),
+            trainer.global_step,
+        )
+        rsetattr(pl_module, self.attribute, new_val)
+        pl_module.log(f"warmer/{self.attribute}", new_val, on_step=True)
+
+    def should_decay(self, monitor_val):
+        if self.mode == "increase_when_above":
+            return monitor_val < self.threshold
+        return monitor_val > self.threshold
+
+    def get_value(self, old_val, monitor_val, global_step):
+        if global_step < self.start_step:
+            return 0
+        if monitor_val is None:
+            return old_val
+        if old_val == 0:
+            return self.init_value
+        if self.should_decay(monitor_val):
+            val = old_val * self.decay_rate
+        else:
+            val = old_val * self.increase_rate
+        if self.max_value is not None:
+            val = min(val, self.max_value)
+        val = max(val, self.init_value)
+        return val
+
+    @property
+    def state_key(self):
+        return f"warmer/{self.attribute}"
+
+    def setup(self, trainer, pl_module, stage):
+        # state_dict has no access to the module
+        self.pl_module = pl_module
+
+    def state_dict(self):
+        return {"val": rgetattr(self.pl_module, self.attribute)}
+
+    def load_state_dict(self, state_dict):
+        rsetattr(self.pl_module, self.attribute, state_dict["val"])
+
+    def on_load_checkpoint(self, trainer, pl_module, checkpoint):
+        if self.state_key in checkpoint.get("callbacks", {}):
+            return
+        # checkpoints written before state_dict was used keep it at the top level
+        state = checkpoint.get(self.state_key, {})
+        rsetattr(pl_module, self.attribute, state.get("val", self.init_value))
+
+
+class SwitchDataLoaderScheduler(Callback):
+    def __init__(self, max_epoch_each_phase: Iterable[int]):
+        super().__init__()
+        self.max_epoch_each_phase = list(
+            accumulate(max_epoch_each_phase)
+        )  # [1,4,6] -> [1,5,11]
+
+    def on_train_epoch_start(self, trainer, pl_module):
+        # preparing next epoch's data
+        for i, e in enumerate(self.max_epoch_each_phase):
+            if trainer.current_epoch == e - 1:
+                trainer.datamodule.set_phase(i + 1)
 
 
 class OutlierDetector(Callback):
     def __init__(
         self,
-        dirpath,
-        log_key,
-        start_log=10000,
-        stats_momentum=0.992,
-        score_momentum=0.5,
-        sd_threshold=4,
+        dirpath: str | Path,
+        log_key: str,
+        start_log: int = 10000,
+        stats_momentum: float = 0.992,
+        score_momentum: float = 0.5,
+        sd_threshold: float = 4,
     ):
         super().__init__()
         self.loss_mean_logs = defaultdict(lambda: 0)
@@ -35,9 +145,26 @@ class OutlierDetector(Callback):
         self.stats_momentum = stats_momentum
         self.sd_threshold = sd_threshold
 
+    @property
+    def state_key(self):
+        # detectors with different folders keep separate state
+        return self._generate_state_key(dirpath=str(self.dirpath))
+
+    def state_dict(self):
+        return {
+            "loss_mean": {k: float(v) for k, v in self.loss_mean_logs.items()},
+            "loss_sd": {k: float(v) for k, v in self.loss_sd_logs.items()},
+            "outliers": {k: dict(v) for k, v in self.outlier_logs.items()},
+        }
+
+    def load_state_dict(self, state_dict):
+        self.loss_mean_logs.update(state_dict["loss_mean"])
+        self.loss_sd_logs.update(state_dict["loss_sd"])
+        self.outlier_logs.update(state_dict["outliers"])
+
     @torch.no_grad()
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, *args, **kwargs):
-        if len(outputs) == 0:
+        if not outputs:
             return
         outputs = outputs["loss_dict"]
         self.find_and_log_outliers(trainer, outputs, batch)
@@ -46,6 +173,8 @@ class OutlierDetector(Callback):
     def on_validation_batch_end(
         self, trainer, pl_module, outputs, batch, *args, **kwargs
     ):
+        if not outputs:
+            return
         outputs = outputs["loss_dict"]
         self.find_and_log_outliers(trainer, outputs, batch)
 
@@ -58,8 +187,10 @@ class OutlierDetector(Callback):
                 self.log_outliers(loss_name, loss, z_score, batch)
             self.update_stats(loss_name, loss)
 
-    def on_validation_epoch_end(self, *args, **kwargs):
-        self.flush_logs()
+    def on_validation_epoch_end(self, trainer, pl_module):
+        # each process only sees its own part of the data
+        suffix = f"_rank{trainer.global_rank}" if trainer.world_size > 1 else ""
+        self.flush_logs(suffix)
 
     def get_z_score(self, loss_name, loss):
         z_score = (loss - self.loss_mean_logs[loss_name]) / self.loss_sd_logs[loss_name]
@@ -85,7 +216,7 @@ class OutlierDetector(Callback):
             average_z_score = z_score
         return {
             "name": data_key,
-            "outlier_score": np.log(count + 1) * average_z_score.item(),
+            "outlier_score": float(np.log(count + 1)) * average_z_score.item(),
             "average_z_score": average_z_score.item(),
             "count": count,
         }
@@ -102,12 +233,17 @@ class OutlierDetector(Callback):
             self.loss_sd_logs[loss_name], sd, self.stats_momentum
         )
 
-    def flush_logs(self):
+    def flush_logs(self, suffix=""):
         for loss_name, outliers in self.outlier_logs.items():
-            fpath = self.dirpath / f"{loss_name}_outliers.tsv"
+            if not outliers:
+                continue
+            fpath = self.dirpath / f"{loss_name}_outliers{suffix}.tsv"
             with open(fpath, "w", encoding="utf8", newline="") as output_file:
-                rows = list(outliers.values())
-                rows = sorted(rows, key=lambda row: row["outlier_score"], reverse=True)
+                rows = sorted(
+                    outliers.values(),
+                    key=lambda row: row["outlier_score"],
+                    reverse=True,
+                )
                 fc = csv.DictWriter(
                     output_file,
                     fieldnames=rows[0].keys(),

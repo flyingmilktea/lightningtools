@@ -1,0 +1,57 @@
+last_ckpt: null
+load_optimizer: false
+
+lightning_module:
+  _target_: lightningtools.trainer.BaseLightningModule
+  model:
+    _target_: torch.nn.Sequential
+    _args_:
+      - _target_: torch.nn.Conv2d
+        in_channels: 1
+        out_channels: 8
+        kernel_size: 3
+      - _target_: torch.nn.ReLU
+      - _target_: torch.nn.Flatten
+      - _target_: torch.nn.Linear
+        in_features: 288
+        out_features: 4
+  # argument of the model: name in the batch
+  inputs:
+    input: image
+  output: logits
+  loss:
+    ce:
+      fn:
+        _target_: hydra.utils.get_method
+        path: torch.nn.functional.cross_entropy
+      inputs:
+        input: logits
+        target: label
+  optimizer:
+    _target_: torch.optim.AdamW
+    _partial_: true
+    lr: 0.01
+
+data:
+  _target_: lightningtools.data.DataModule
+  batch_size: 32
+  train:
+    _target_: quadrants.make_dataset
+    size: 1024
+    seed: 0
+  val:
+    _target_: quadrants.make_dataset
+    size: 256
+    seed: 1
+
+trainer:
+  _target_: lightning.Trainer
+  max_epochs: 3
+  log_every_n_steps: 10
+  logger:
+    _target_: lightning.pytorch.loggers.CSVLogger
+    save_dir: ${hydra:runtime.output_dir}
+
+# where lightningtools.export writes to
+export:
+  dir: export

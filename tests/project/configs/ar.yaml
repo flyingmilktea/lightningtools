@@ -1,0 +1,7 @@
+defaults: [common, _self_, {stage: null}]
+model: {_target_: toy.LanguageModel}
+output: logits
+sampler: {_target_: lightningtools.samplers.autoregressive, _partial_: true, max_new_tokens: 5}
+loss:
+  ce: toy.next_token
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}

@@ -1,0 +1,196 @@
+"""Pipelines and losses, wired by the names of values."""
+
+import inspect
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import nullcontext
+from typing import Any
+
+import torch
+from loguru import logger
+
+from lightningtools.binding import BoundCall, MissingInputError
+from lightningtools.runtime import call_sampler
+
+# passed next to the values of a batch
+RESERVED_NAMES = {"step", "optimizer_idx"}
+
+TOTAL = "loss"  # sum of all losses, next to them
+VALIDATION = "val"  # losses of validation, next to those of each optimizer
+INFERENCE = "inference"  # pipeline of inference, next to those of each optimizer
+
+
+def check_batch(batch: Mapping[str, Any]) -> None:
+    if reserved := RESERVED_NAMES & set(batch):
+        raise ValueError(f"{sorted(reserved)} in the batch are reserved, rename them.")
+
+
+class OverwriteWarnings:
+    """Warns once for each value that gets replaced, probably by accident."""
+
+    def __init__(self):
+        self.seen: set[tuple[str, str]] = set()
+
+    def check(
+        self, name: str, result: Iterable[str], values: Iterable[str], hint: str
+    ) -> None:
+        for key in result:
+            if key in values and (name, key) not in self.seen:
+                self.seen.add((name, key))
+                logger.warning(f"{name} replaces `{key}`, which {hint}")
+
+
+class Node:
+    """One entry of a pipeline, which calls a module or function.
+
+    Skipped until start_step, if cond is false, or if another optimizer than
+    enabled_optim is active. overwrite silences the warning for replaced values.
+    """
+
+    def __init__(
+        self,
+        call: BoundCall,
+        sampler: Callable[..., Any] | None = None,
+        start_step: int | Iterable[int] = -1,
+        cond: Any = True,
+        enabled_optim: str | None = None,
+        freeze: bool = False,
+        overwrite: bool = False,
+    ):
+        self.call = call
+        self.name = call.name
+        self.sampler = sampler
+        self.start_step = (
+            max(start_step) if isinstance(start_step, Iterable) else start_step
+        )
+        self.cond = cond
+        self.enabled_optim = enabled_optim
+        self.freeze = freeze
+        self.overwrite = overwrite
+
+    def skip_reason(self, step: int, optimizer: str | None) -> str | None:
+        if None not in (self.enabled_optim, optimizer) and (
+            self.enabled_optim != optimizer
+        ):
+            return f"only runs for optimizer {self.enabled_optim}"
+        if step < self.start_step:
+            return f"is skipped until step {self.start_step}"
+        if not self.cond:
+            return "is disabled by cond"
+        return None
+
+    def reads(self, name):
+        if self.call.reads(name):
+            return True
+        if self.sampler is None:
+            return False
+        parameters = inspect.signature(self.sampler).parameters
+        return name in parameters or any(
+            p.kind is p.VAR_KEYWORD for p in parameters.values()
+        )
+
+    def __call__(self, values):
+        with torch.no_grad() if self.freeze else nullcontext():
+            if self.sampler is None:
+                return self.call(**values)
+            return call_sampler(self.sampler, self.call, values)
+
+
+def explain_missing(error, skipped):
+    if not skipped:
+        return error
+    reasons = ", ".join(f"{name} {reason}" for name, reason in skipped.items())
+    return MissingInputError(f"{error} Note that {reasons}.")
+
+
+class Pipeline:
+    """Runs nodes in order. Each one sees the batch and all previous outputs."""
+
+    def __init__(self, nodes: Iterable[Node], optimizer_names: Sequence[str] = ()):
+        self.nodes = list(nodes)
+        self.optimizer_names = optimizer_names
+        self.warnings = OverwriteWarnings()
+        self.skipped: dict[str, str] = {}
+
+    def __call__(
+        self, /, step: int = 0, optimizer_idx: int | None = None, **batch: Any
+    ) -> dict[str, Any]:
+        optimizer = (
+            None if optimizer_idx is None else self.optimizer_names[int(optimizer_idx)]
+        )
+        context = {"step": step, "optimizer_idx": optimizer_idx}
+        outputs: dict[str, Any] = {}
+        self.skipped = {}
+        for node in self.nodes:
+            if reason := node.skip_reason(step, optimizer):
+                self.skipped[node.name] = reason
+                continue
+            values = batch | outputs | context
+            try:
+                result = node(values)
+            except MissingInputError as error:
+                raise explain_missing(error, self.skipped) from None
+            if not node.overwrite:
+                self.warnings.check(
+                    node.name,
+                    [key for key in result if not node.reads(key)],
+                    values,
+                    "it does not take as input. Set `overwrite: true` if intended.",
+                )
+            outputs |= result
+        return outputs
+
+
+class Loss:
+    def __init__(self, call: BoundCall, scale: float = 1, start_step: int = -1):
+        self.call = call
+        self.scale = scale
+        self.start_step = start_step
+
+    def __call__(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        return {k: v * self.scale for k, v in self.call(**values).items()}
+
+
+class MetricSet:
+    """Computes named metrics, which are logged next to the losses."""
+
+    def __init__(self, metrics: Iterable[BoundCall]):
+        self.metrics = list(metrics)
+        self.warnings = OverwriteWarnings()
+
+    def __call__(
+        self, /, step: int = 0, skipped: dict[str, str] | None = None, **values: Any
+    ) -> dict[str, Any]:
+        results: dict[str, Any] = {}
+        for metric in self.metrics:
+            try:
+                result = metric(**values, step=step)
+            except MissingInputError as error:
+                raise explain_missing(error, skipped) from None
+            hint = "another metric has returned."
+            self.warnings.check(metric.name, result, results, hint)
+            results |= result
+        return results
+
+
+class LossSet:
+    """Computes named losses."""
+
+    def __init__(self, losses: Iterable[Loss]):
+        self.losses = list(losses)
+        self.warnings = OverwriteWarnings()
+
+    def __call__(
+        self, /, step: int = 0, skipped: dict[str, str] | None = None, **values: Any
+    ) -> dict[str, Any]:
+        results: dict[str, Any] = {}
+        for loss in self.losses:
+            if step < loss.start_step:
+                continue
+            try:
+                result = loss(values | {"step": step})
+            except MissingInputError as error:
+                raise explain_missing(error, skipped) from None
+            name = loss.call.name
+            self.warnings.check(name, result, results, "another loss has returned.")
+            results |= result
+        return results

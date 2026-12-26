@@ -57,13 +57,17 @@ downloads/
 eggs/
 env.bak/
 env/
+examples/*/export/
 htmlcov/
 instance/
 ipython_config.py
 lib/
 lib64/
+lightning_logs/
 local_settings.py
 nosetests.xml
+/notes/
+outputs/
 parts/
 pip-delete-this-directory.txt
 pip-log.txt

@@ -1,0 +1,5 @@
+data:
+  train: {_target_: toy.Data}
+  val: {_target_: toy.Data}
+  batch_size: 8
+trainer: {max_epochs: 1, accelerator: cpu, log_every_n_steps: 1}

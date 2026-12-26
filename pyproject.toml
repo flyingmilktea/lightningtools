@@ -5,34 +5,37 @@ description = "Customization on top of pytorch-lightning for quick and easy expe
 authors = [
     {name = "flyingmilktea", email = "dev@flyingmilktea.com"},
 ]
+# enough to run exported pipelines, and for model code to import reporter
 dependencies = [
-    "setuptools",
-    "argparse",
-    "hydra-core>=1.4.0rc3", # first series that runs on Python 3.14
-    "hyperpyyaml",
-    "loguru",
-    "munch",
-    "nonechucks@git+https://github.com/flyingmilktea/nonechucks.git@main",
-    "numpy",
-    "rich",
-    "toolz",
-    "wandb",
-    "lightning-fabric>=2.1.3",
-    "lightning>=2.1.3",
-    "matplotlib>=3.8.2",
-    "scipy>=1.11.4",
-    "ray[data]>=2.9.0",
+    "torch>=2.2", # exporting is only tested with 2.16
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.10"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
 ]
 
+[project.optional-dependencies]
+train = [
+    "hydra-core>=1.3.2,<1.5", # 1.5 only builds objects from packages that are listed
+    "hydra-core>=1.4.0rc3,<1.5; python_version >= '3.14'", # first series that runs on it
+    "lightning>=2.1.3",
+    "loguru",
+    "munch",
+    "numpy",
+    "rich",
+    "wandb",
+]
+ray = [
+    "ray[data]>=2.9.0",
+]
+
 [project.scripts]
-lightning_trainer = "lightningtools.trainer:main"
+lightning_trainer = "lightningtools.cli:main"
+lightning_export = "lightningtools.export:main"
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]
@@ -40,23 +43,22 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "icecream>=2.1.3",
-    "tqdm>=4.65.0",
-    "flake8>=6.0.0",
-    "black>=23.3.0",
-    "isort>=5.12.0",
-    "autoflake>=2.2.0",
-    "pylint>=2.17.5",
-    "yq>=3.2.3",
+    "lightningtools[train,ray]",
     "pre-commit>=4.2.0",
     "ty>=1.5.0",
+    "pytest>=9.2.0",
+    "ruff==0.17.8", # keep in sync with .pre-commit-config.yaml
+]
+examples = [
+    "datasets>=5.2.0",
+    "pillow", # images of datasets
 ]
 
-[tool.pylint]
-messages_control.disable = "logging-fstring-interpolation,unspecified-encoding"
-max-line-length = "88" # black max value
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.ruff.lint]
+extend-select = ["I"] # import sorting, replaces isort
 ignore = [
     "E501",
     "PGH004"

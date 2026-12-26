@@ -1,0 +1,38 @@
+defaults:
+  - _self_
+  # stage=finetune applies configs/stage/finetune.yaml on top of this file
+  - stage: null
+
+# _target_ is what to call, and the rest are its arguments
+model:
+  _target_: torch.nn.Sequential
+  _args_:
+    - {_target_: torch.nn.Conv2d, in_channels: 1, out_channels: 16, kernel_size: 3}
+    - {_target_: torch.nn.ReLU}
+    - {_target_: torch.nn.MaxPool2d, kernel_size: 2}
+    - {_target_: torch.nn.Conv2d, in_channels: 16, out_channels: 32, kernel_size: 3}
+    - {_target_: torch.nn.ReLU}
+    - {_target_: torch.nn.MaxPool2d, kernel_size: 2}
+    - {_target_: torch.nn.Flatten}
+    - {_target_: torch.nn.Linear, in_features: 800, out_features: 10}
+# the argument `input` of the model is `image` in the batch
+inputs: {input: image}
+# the result of the model is available to losses and metrics as `logits`
+output: logits
+loss:
+  ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
+# arguments that are not in `inputs` are matched by name
+metrics:
+  accuracy: mnist.accuracy
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.001}
+
+data:
+  # mnist is public. Without token: false, an expired login would make this fail
+  train: {_target_: datasets.load_dataset, path: ylecun/mnist, split: train, token: false}
+  val: {_target_: datasets.load_dataset, path: ylecun/mnist, split: test, token: false}
+  transform: mnist.scale
+  batch_size: 128
+  num_workers: 4
+
+# arguments of lightning.Trainer
+trainer: {max_epochs: 3}

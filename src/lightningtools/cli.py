@@ -1,0 +1,209 @@
+"""Entry points. Everything with side effects on the process is in here."""
+
+import lightningtools._train_extra  # noqa: F401
+
+# isort: split
+import functools
+import inspect
+import logging
+import os
+import re
+import sys
+import warnings
+from pathlib import Path
+from typing import Any
+
+import hydra
+import lightning as L
+import torch
+from hydra.core.hydra_config import HydraConfig
+from hydra.utils import get_object, instantiate
+from lightning.pytorch.callbacks import Checkpoint, ModelCheckpoint
+from lightning.pytorch.loggers import CSVLogger
+from loguru import logger
+from omegaconf import DictConfig, OmegaConf
+
+from lightningtools import ReporterCallback
+from lightningtools.data import DataModule
+from lightningtools.loading import (
+    build_module,
+    ignore_pickled_optimizers,
+    load_pretrained_module,
+)
+from lightningtools.stages import drop_replaced_arguments
+
+# also save on errors and ctrl-c, which older versions of lightning cannot
+CHECKPOINT_OPTIONS: dict[str, Any] = (
+    {"save_on_exception": True}
+    if "save_on_exception" in inspect.signature(ModelCheckpoint).parameters
+    else {}
+)
+
+
+def register_resolvers():
+    if not OmegaConf.has_resolver("get_method"):
+        OmegaConf.register_new_resolver("get_method", hydra.utils.get_method)
+
+
+def adapt_override(argument):
+    """Let options with a default be set without `+`, even if the config lacks them, and
+    allow = in paths of checkpoints. Hydra rejects both.
+    """
+    if not re.match(
+        r"(last_ckpt|load_optimizer|seed|print_results|compile)=|(trainer|ray|export)\.",
+        argument,
+    ):
+        return argument
+    key, _, value = argument.partition("=")
+    if key in ("last_ckpt", "export.checkpoints") and not re.search(r"[\\'\"]", value):
+        value = value.replace("=", "\\=")
+    return f"++{key}={value}"
+
+
+def quiet_libraries():
+    """Hydra shows the info messages of all libraries, such as each web request."""
+    if logging.getLogger().level == logging.DEBUG:  # hydra.verbose=true
+        return
+    for name in ("httpx", "httpx2", "httpcore", "urllib3"):
+        if logging.getLogger(name).level == logging.NOTSET:
+            logging.getLogger(name).setLevel(logging.WARNING)
+    # it prints its messages itself, they would appear twice
+    logging.getLogger("huggingface_hub").propagate = False
+
+
+def hydra_entry_point(run):
+    """Run with the config in ./configs, able to import python files in this folder."""
+
+    @functools.wraps(run)
+    def quiet_run(cfg):
+        quiet_libraries()
+        drop_replaced_arguments(cfg)
+        return run(cfg)
+
+    @functools.wraps(run)
+    def entry_point():
+        register_resolvers()
+        sys.argv[1:] = map(adapt_override, sys.argv[1:])
+        # same as python -m, which installed scripts do not do
+        if str(Path.cwd()) not in sys.path and "" not in sys.path:
+            sys.path.insert(0, str(Path.cwd()))
+        os.environ["HYDRA_MAIN_MODULE"] = "__main__"
+        hydra.main(
+            config_path=str(Path.cwd() / "configs"),
+            config_name="config",
+            version_base="1.3",
+        )(quiet_run)()
+
+    return entry_point
+
+
+def ignore_ray_warnings():
+    warnings.filterwarnings("ignore", module=r"ray\.")
+
+
+def init_ray(options=None):
+    """options are arguments of ray.init, such as log_to_driver to see prints of workers."""
+    import ray.data
+
+    ray.data.DataContext.get_current().enable_progress_bars = False
+    ray_logger = logging.getLogger("ray")
+    while ray_logger.hasHandlers():
+        ray_logger.removeHandler(ray_logger.handlers[0])
+    # an execution plan for every epoch
+    logging.getLogger("ray.data").setLevel(logging.WARNING)
+    if not ray.is_initialized():
+        defaults: dict[str, Any] = {
+            "runtime_env": {"worker_process_setup_hook": ignore_ray_warnings},
+            "log_to_driver": False,
+        }
+        ray.init(**(defaults | dict(options or {})))
+
+
+def check_config(cfg):
+    """List everything that is missing at once, before loading anything."""
+    module = cfg.get("lightning_module") or {}
+    missing = []
+    if cfg.get("model") is None and "model" not in module and len(module) < 2:
+        missing.append("`model`, a module or several by name")
+    if cfg.get("data") is None:
+        missing.append("`data`, with `train` and optionally `val`")
+    if missing:
+        raise ValueError(f"the config has no {', and no '.join(missing)}.")
+
+
+def find_targets(config):
+    if OmegaConf.is_dict(config):
+        if config.get("_target_") is not None:
+            yield config["_target_"]
+        config = config.values()
+    elif not OmegaConf.is_list(config):
+        return
+    for value in config:
+        yield from find_targets(value)
+
+
+def as_loaded(function):
+    return get_object(function) if isinstance(function, str) else function
+
+
+def build_data(cfg):
+    """`data` has arguments of DataModule, or a class of its own as _target_."""
+    config = cfg.data
+    for target in find_targets(config):
+        get_object(target)
+    # imported by the functions that load the data, so it is probably used
+    if "ray" in sys.modules or cfg.get("ray") is not None:
+        init_ray(cfg.get("ray"))
+    if "_target_" in config:
+        return instantiate(config)
+    options = instantiate(config, _convert_="all")
+    for key in ("transform", "collate_fn"):
+        if key in options:
+            options[key] = as_loaded(options[key])
+    return DataModule(**options)
+
+
+def build_trainer(cfg):
+    """Without a _target_, results go to the output folder of hydra by default."""
+    config = cfg.get("trainer") or OmegaConf.create()
+    if "_target_" in config:
+        # Trainer mutates its callbacks list, which hydra>=1.4 passes read-only
+        return instantiate(config, _convert_="partial")
+    path = HydraConfig.get().runtime.output_dir
+    options = instantiate(config, _convert_="all")
+    callbacks = list(options.pop("callbacks", None) or [])
+    if options.get("enable_checkpointing", True) and not any(
+        isinstance(callback, Checkpoint) for callback in callbacks
+    ):
+        callbacks.append(ModelCheckpoint(path, "last", **CHECKPOINT_OPTIONS))
+    options.setdefault("logger", CSVLogger(path, name=None, version=""))
+    return L.Trainer(**({"default_root_dir": path} | options), callbacks=callbacks)
+
+
+@hydra_entry_point
+def main(cfg: DictConfig):
+    os.chdir(hydra.utils.get_original_cwd())
+    check_config(cfg)
+    L.seed_everything(cfg.get("seed", 42), workers=True)
+    with torch.no_grad():
+        dm = build_data(cfg)
+        trainer = build_trainer(cfg)
+    # modules that override configure_callbacks may not add it, others replace this one
+    trainer.callbacks.append(ReporterCallback())
+
+    last_ckpt = cfg.get("last_ckpt")
+    if cfg.get("load_optimizer", False) or last_ckpt is None:
+        lightning_module = build_module(cfg)
+        lightning_module.set_config(cfg)
+        with ignore_pickled_optimizers(last_ckpt):
+            trainer.fit(lightning_module, dm, ckpt_path=last_ckpt)
+    else:
+        lightning_module = load_pretrained_module(cfg)
+        lightning_module.set_config(cfg)
+        trainer.fit(lightning_module, dm)
+    if path := getattr(trainer.checkpoint_callback, "best_model_path", None):
+        logger.info(f"checkpoint: {path}")
+
+
+if __name__ == "__main__":
+    main()
