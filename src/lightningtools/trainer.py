@@ -16,6 +16,7 @@ from lightningtools._notes import add_note
 from lightningtools.config import (
     make_plan,
 )
+from lightningtools.flops import CountFlops
 from lightningtools.pipeline import (
     INFERENCE,
     TOTAL,
@@ -388,7 +389,7 @@ class BaseLightningModule(L.LightningModule):
 
     def configure_callbacks(self):
         """Leaves out those the trainer has, since lightning warns about replacing them."""
-        callbacks: list[Any] = [ConsoleResults(self.print_results)]
+        callbacks: list[Any] = [CountFlops(), ConsoleResults(self.print_results)]
         present = [] if self._trainer is None else self.trainer.callbacks  # ty: ignore
         if not any(isinstance(callback, ReporterCallback) for callback in present):
             callbacks.append(ReporterCallback())

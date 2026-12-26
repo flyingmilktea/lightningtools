@@ -680,7 +680,9 @@ def test_train_only_node_is_left_out_elsewhere(fit, load_config, tmp_path):
         )
     )
 
-    fit(module, datamodule=build_data(cfg), max_epochs=1)
+    # the summary also runs it, to count FLOPs
+    options = {"max_epochs": 1, "enable_model_summary": False}
+    fit(module, datamodule=build_data(cfg), **options)
     with torch.no_grad():
         module.forward({"image": torch.zeros(2, 4)})
     handle.remove()

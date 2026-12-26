@@ -98,7 +98,11 @@ clipping   none
 export     encoder → decoder
 ```
 
-`enable_model_summary: false` in `trainer` turns it off.
+The table above it has the parameters and FLOPs of each module. FLOPs are those of one training
+sample, without the backward pass. They stay 0 for streaming and ray datasets, and with several
+GPUs.
+
+`enable_model_summary: false` in `trainer` turns both off.
 
 ### From a training loop
 
