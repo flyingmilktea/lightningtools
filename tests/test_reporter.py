@@ -159,7 +159,7 @@ def test_plain_pytorch_loop():
                     reducer={"values": lambda old, new: old + new},
                 )
         for value in (1.0, 3.0):
-            run.set_step(step, stage="val")
+            run.set_step(step, split="val")
             reporter.report("loss", value)
             reporter.report("total", tag="sum", values=[value])
     reporter.report("loss", 0)

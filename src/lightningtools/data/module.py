@@ -169,11 +169,11 @@ class DataModule(L.LightningDataModule):
                 "or set it to null if the order is fine."
             )
 
-    def set_phase(self, stageindex: int) -> None:
-        if stageindex >= len(self.train_datasets):
-            logger.warning(f"no dataset for phase {stageindex}, keeping current one")
+    def set_phase(self, phase: int) -> None:
+        if phase >= len(self.train_datasets):
+            logger.warning(f"no dataset for phase {phase}, keeping current one")
             return
-        self.train_dataset = self.train_datasets[stageindex]
+        self.train_dataset = self.train_datasets[phase]
 
     def make_loader(
         self, dataset: Any, options: Mapping[str, Any], train: bool

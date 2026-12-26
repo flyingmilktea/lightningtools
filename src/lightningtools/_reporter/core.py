@@ -15,7 +15,7 @@ import torch
 
 from lightningtools._reporter.writers import Writer
 
-TRAIN = "train"  # every other stage, such as val, is averaged and prefixes its names
+TRAIN = "train"  # every other split, such as val, is averaged and prefixes its names
 
 
 class Run:
@@ -34,37 +34,37 @@ class Run:
         # number of consecutive steps to log, more than 1 if optimizers take turns
         self.turns = turns
         self.step = 0
-        self.stage: str | None = None
+        self.split: str | None = None
         self.first_batch = True
         self.delayed: dict[str, dict[str, Any]] = {}
         self.totals: dict[str, tuple[Any, int]] = {}
 
-    def set_step(self, step: int, stage: str = TRAIN) -> None:
-        """Call before each batch. In other stages than train, step is the training step
+    def set_step(self, step: int, split: str = TRAIN) -> None:
+        """Call before each batch. In other splits than train, step is the training step
         reached so far, scalars are averaged, and media is only logged for the first batch.
         """
         self.flush_delayed()
-        self.first_batch = stage != self.stage
+        self.first_batch = split != self.split
         if self.first_batch:
             self.flush_averages()
         self.step = step
-        self.stage = stage
+        self.split = split
 
     @property
     def prefix(self):
-        return "" if self.stage == TRAIN else f"{self.stage}_"
+        return "" if self.split == TRAIN else f"{self.split}_"
 
     def is_log_step(self):
-        if self.stage != TRAIN:
+        if self.split != TRAIN:
             return self.first_batch
         return self.step % self.log_every < self.turns
 
     def scalars(self, values, **options):
-        if self.stage is None:
+        if self.split is None:
             return
         if self.writer.handles_scalars:
             self.writer.write_scalars(values, self.step, **options)
-        elif self.stage != TRAIN:
+        elif self.split != TRAIN:
             for name, value in values.items():
                 total, count = self.totals.get(self.prefix + name, (0, 0))
                 self.totals[self.prefix + name] = (total + to_number(value), count + 1)
@@ -73,7 +73,7 @@ class Run:
             self.writer.write_scalars(values, self.step, **options)
 
     def media(self, name, tag, args, kwargs):
-        if self.stage is not None and self.is_log_step():
+        if self.split is not None and self.is_log_step():
             self.write_media(name, tag, args, kwargs)
 
     def write_media(self, name, tag, args, kwargs):
@@ -81,7 +81,7 @@ class Run:
         self.writer.write_media(self.prefix + name, value, self.step)
 
     def delay(self, name, tag, reducer, kwargs):
-        if self.stage is None or not self.is_log_step():
+        if self.split is None or not self.is_log_step():
             return
         stored = self.delayed.setdefault(name, {"tag": tag, "kwargs": {}})
         if stored["tag"] != tag:

@@ -227,7 +227,7 @@ class BaseLightningModule(L.LightningModule):
 
     def compute_loss(
         self,
-        name: str,
+        pipeline_name: str,
         loss_name: str,
         batch: dict[str, Any],
         optimizer_idx: int | None = None,
@@ -236,7 +236,7 @@ class BaseLightningModule(L.LightningModule):
         log. None if there is nothing to train on.
         """
         check_batch(batch)
-        pipeline: Any = self.pipelines[name]
+        pipeline: Any = self.pipelines[pipeline_name]
         model_output = pipeline(
             **batch, optimizer_idx=optimizer_idx, step=self.global_step
         )
@@ -251,7 +251,7 @@ class BaseLightningModule(L.LightningModule):
             self.warnings.check("the total", [TOTAL], loss_dict, hint)
         loss_dict[TOTAL] = total
         logs = dict(loss_dict)
-        if self.metrics is not None and name == self.optimizer_order[0]:
+        if self.metrics is not None and pipeline_name == self.optimizer_order[0]:
             with torch.no_grad():
                 logs |= self.metrics(**values, **context)
         return model_output, loss_dict, {k: mean(v) for k, v in logs.items()}
@@ -284,10 +284,10 @@ class BaseLightningModule(L.LightningModule):
     def optimizer_step_on(
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
-        stage_name = self.optimizer_order[int(optimizer_idx)]
-        if stage_name not in self.pipelines:
+        optimizer_name = self.optimizer_order[int(optimizer_idx)]
+        if optimizer_name not in self.pipelines:
             return None
-        result = self.compute_loss(stage_name, stage_name, batch, optimizer_idx)
+        result = self.compute_loss(optimizer_name, optimizer_name, batch, optimizer_idx)
         if result is None:
             return None
         model_output, loss_dict, logs = result
@@ -313,7 +313,9 @@ class BaseLightningModule(L.LightningModule):
                     "step", self.count_turns(batch_idx, optimizer_idx), opt.optimizer
                 )
 
-        reporter.report_dict({f"train_{stage_name}/{k}": v for k, v in logs.items()})
+        reporter.report_dict(
+            {f"train_{optimizer_name}/{k}": v for k, v in logs.items()}
+        )
         return {
             "loss_dict": detach_any(loss_dict),
             "model_output": detach_any(model_output),

@@ -17,7 +17,7 @@ class LightningWriter(Writer):
 
     def write_scalars(self, values, step, **options):
         run = reporter.active
-        training = run is None or run.stage == TRAIN
+        training = run is None or run.split == TRAIN
         self.pl_module.log_dict(
             values,
             **{"sync_dist": True, "on_step": training, "on_epoch": not training}
@@ -72,11 +72,11 @@ class ReporterCallback(L.Callback):
     def on_sanity_check_end(self, *args, **kwargs):
         reporter.paused = False
 
-    def start_batch(self, trainer, stage, first=None):
+    def start_batch(self, trainer, split, first=None):
         run = reporter.active
         if run is None:
             return
-        run.set_step(trainer.global_step, stage)
+        run.set_step(trainer.global_step, split)
         if first is not None:
             run.first_batch = first
 
