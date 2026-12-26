@@ -73,6 +73,7 @@ class BaseLightningModule(L.LightningModule):
         same_batch: bool = False,
         raise_eval_errors: bool = False,
         print_results: bool = False,
+        compile: bool | Iterable[str] | Mapping[str, Any] = False,
     ):
         """
         model is a module, or a dict of modules by name.
@@ -93,6 +94,9 @@ class BaseLightningModule(L.LightningModule):
         instead of only logging the error.
 
         print_results prints a line with the results of each validation.
+
+        compile runs modules through torch.compile in training. True is for all of them,
+        otherwise a list of names, or a dict from names to arguments of torch.compile.
 
         lossfuncs, optimizer_order and train_stage belong to the old form of the config,
         which still works but will be removed.
@@ -171,6 +175,7 @@ class BaseLightningModule(L.LightningModule):
                 self.register_buffer(name, value, persistent=False)
             else:
                 setattr(self, name, value)
+        self.compile_options = self.find_compiled(compile)
         self.param_group = plan.param_group or list(self.parameters())
 
     def load_state_dict(self, state_dict, strict=True, assign=False):
@@ -179,6 +184,25 @@ class BaseLightningModule(L.LightningModule):
 
     def set_config(self, config):
         self.config = munch.munchify(config)
+
+    def find_compiled(self, names: Any) -> dict[str, dict[str, Any]]:
+        """Arguments of torch.compile for each module to compile."""
+        if isinstance(names, bool) or names is None:
+            names = self.module_names if names else []
+        elif isinstance(names, str):
+            names = [names]
+        if unknown := sorted(set(names) - set(self.module_names)):
+            raise ValueError(
+                f"{unknown} in compile are not modules, pick from {self.module_names}."
+            )
+        options = names if isinstance(names, Mapping) else {}
+        return {name: dict(options.get(name) or {}) for name in names}
+
+    def on_fit_start(self):
+        # not earlier, since compiled modules can neither be exported nor copied
+        for name, options in self.compile_options.items():
+            # in place, which keeps the names of weights
+            getattr(self, name).compile(**options)
 
     def pipeline_modules(self):
         return {k: getattr(self, k) for k in self.module_names}

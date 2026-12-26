@@ -124,6 +124,19 @@ Validation, `lightning_export` and fine-tuning then use the averaged weights, an
 continues with the regular ones. With several optimizers, every turn counts as a step of the
 average.
 
+### torch.compile
+
+`compile: true` compiles all modules in training, also as `compile=true` on the command line. Or
+pick some of them, with arguments of `torch.compile`:
+
+```yaml
+compile:
+  generator: {mode: reduce-overhead}
+```
+
+Only calls of the module itself are compiled, not other methods set with `fn`. Small models may not
+get faster, so compare first. Exporting always uses the regular model.
+
 ### Your own LightningModule
 
 ```yaml

@@ -266,6 +266,7 @@ def test_two_stages_from_the_command_line(tmp_path):
         ("last_ckpt='a=b.ckpt'", "++last_ckpt='a=b.ckpt'"),
         ("trainer.max_epochs=3", "++trainer.max_epochs=3"),
         ("export.dir=deploy", "++export.dir=deploy"),
+        ("compile=true", "++compile=true"),
         # these can be config groups
         ("trainer=gpu", "trainer=gpu"),
         ("stage=finetune", "stage=finetune"),
@@ -580,3 +581,41 @@ def test_export_uses_averaged_weights(fit, load_config, tmp_path):
     exported = load(tmp_path / "export")(**batch)["sample"]
     torch.testing.assert_close(exported, module(batch)["sample"])
     assert not torch.allclose(exported, regular(batch)["sample"])
+
+
+@pytest.mark.parametrize("form", [bool, list, dict])
+def test_compile_only_in_training(fit, load_config, tmp_path, form):
+    calls = []
+
+    def backend(graph, inputs):
+        calls.append(graph)
+        return graph.forward
+
+    names: Any = {
+        bool: True,
+        list: ["generator"],
+        dict: {"generator": {"backend": backend}},
+    }[form]
+    cfg = load_config("gan")
+    module: Any = build_module(cfg)
+    module.compile_options = module.find_compiled(names)
+    if form is not dict:  # the default backend is slow to compile
+        for options in module.compile_options.values():
+            options["backend"] = backend
+    weights = list(module.state_dict())
+    batch = next(iter(build_data(cfg).val_dataloader()))
+    module(batch)
+    assert not calls
+
+    fit(module, datamodule=build_data(cfg))
+
+    assert calls
+    assert list(module.compile_options) == (
+        ["generator", "discriminator"] if form is bool else ["generator"]
+    )
+    assert list(module.state_dict()) == weights
+
+
+def test_compile_of_unknown_module_is_rejected(load_config):
+    with pytest.raises(ValueError, match="generater"):
+        build_module(load_config("gan", "+compile=[generater]"))
