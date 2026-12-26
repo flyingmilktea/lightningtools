@@ -1,21 +1,28 @@
 """Turns the config of a module into pipelines, losses and optimizers."""
 
 import functools
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeGuard
 
 import torch
 from hydra.utils import get_object
 from loguru import logger
 
 from lightningtools.binding import BoundCall
-from lightningtools.pipeline import Loss, LossSet, Pipeline, Step
+from lightningtools.pipeline import (
+    INFERENCE,
+    TOTAL,
+    VALIDATION,
+    Loss,
+    LossSet,
+    Pipeline,
+    Step,
+)
 
 # used in the names of metrics when there is only one
 OPTIMIZER_NAME = "main"
 MODEL_NAME = "model"
-RESERVED_LOSS_NAMES = {"loss"}  # used for the total
 
 
 @dataclass
@@ -43,17 +50,17 @@ class Plan:
     buffers: dict[str, Any] = field(default_factory=dict)
 
 
-def drop_null(config) -> dict[str, Any]:
+def drop_null(config: Mapping[str, Any] | None) -> dict[str, Any]:
     """null in a config removes an entry, since stages can only add or replace."""
     return {k: v for k, v in dict(config or {}).items() if v is not None}
 
 
-def reject(condition, message):
+def reject(condition: Any, message: str) -> None:
     if condition:
         raise ValueError(message)
 
 
-def as_function(fn):
+def as_function(fn: Any) -> Callable[..., Any]:
     if isinstance(fn, str):
         fn = get_object(fn)
     reject(
@@ -62,7 +69,7 @@ def as_function(fn):
     return fn
 
 
-def make_step(item, modules):
+def make_step(item: Mapping[str, Any], modules: Mapping[str, torch.nn.Module]) -> Step:
     """An item calls a method of a module, forward by default, or else the function fn.
     With a module, fn can also be the path of a function that takes it as first argument.
     That is for modules of other libraries, which cannot get new methods.
@@ -86,13 +93,17 @@ def make_step(item, modules):
     return Step(BoundCall(module, target, **names), **item)
 
 
-def make_losses(config, modules, prefix="loss"):
+def make_losses(
+    config: Mapping[str, Any] | None,
+    modules: dict[str, torch.nn.Module],
+    prefix: str = "loss",
+) -> list[Loss]:
     """config maps names to a function, or to fn, inputs, scale and start_step. Losses
     that are modules are added to modules, to move and save their weights.
     """
     losses = []
     for name, item in drop_null(config).items():
-        if name in RESERVED_LOSS_NAMES:
+        if name == TOTAL:
             raise ValueError(f"{name} is the name of the total, rename that loss.")
         item = drop_null(item) if isinstance(item, Mapping) else {"fn": item}
         fn = as_function(item.pop("fn"))
@@ -105,18 +116,18 @@ def make_losses(config, modules, prefix="loss"):
 
 
 def make_plan(
-    model,
-    inputs=None,
-    output=None,
-    sampler=None,
-    pipeline=None,
-    inference=None,
-    loss=None,
-    metrics=None,
-    optimizer=None,
-    scheduler=None,
-    scheduler_interval=None,
-    optimizers=None,
+    model: torch.nn.Module | Mapping[str, torch.nn.Module | None],
+    inputs: Mapping[str, str] | None = None,
+    output: str | None = None,
+    sampler: Callable[..., Any] | None = None,
+    pipeline: Iterable[Mapping[str, Any]] | None = None,
+    inference: Iterable[Mapping[str, Any]] | None = None,
+    loss: Mapping[str, Any] | None = None,
+    metrics: Mapping[str, Any] | None = None,
+    optimizer: Callable[..., Any] | None = None,
+    scheduler: Callable[..., Any] | None = None,
+    scheduler_interval: str | None = None,
+    optimizers: Mapping[str, Any] | None = None,
 ) -> Plan:
     single = {
         "pipeline": pipeline,
@@ -149,7 +160,7 @@ def make_plan(
     extra = [k for k, v in shortcut.items() if v is not None]
     reject(extra, f"{extra} belong to the items of `pipeline` when it is used.")
 
-    reserved = sorted({"val", "inference"} & set(optimizers))
+    reserved = sorted({VALIDATION, INFERENCE} & set(optimizers))
     reject(reserved, f"{reserved} cannot be names of optimizers.")
     optimizers = optimizers or {OPTIMIZER_NAME: single}
     plan = Plan(modules=modules, pipelines={}, losses={}, order=[])
@@ -170,7 +181,7 @@ def make_plan(
         item.optimizer_names = plan.order
 
     first = plan.order[0]
-    plan.losses["val"] = LossSet(plan.losses[first].losses)
+    plan.losses[VALIDATION] = LossSet(plan.losses[first].losses)
     plan.metrics = LossSet(make_losses(metrics, modules, "metric"))
     names = {x.call.name.split(" ", 1)[1] for x in plan.losses[first].losses}
     clash = names & set(drop_null(metrics))
@@ -184,7 +195,9 @@ def make_plan(
     return plan
 
 
-def group_parameters(plan, modules):
+def group_parameters(
+    plan: Plan, modules: Mapping[str, torch.nn.Module]
+) -> dict[str, list[torch.nn.Parameter]] | None:
     if len(plan.optimizers) == 1 and plan.optimizers[plan.order[0]].params is None:
         return None
     groups, used = {}, set()
@@ -208,7 +221,7 @@ def group_parameters(plan, modules):
     return groups
 
 
-def is_full_form(model):
+def is_full_form(model: Any) -> TypeGuard[Mapping[str, Any]]:
     return isinstance(model, Mapping) and "modules" in model and "pipelines" in model
 
 

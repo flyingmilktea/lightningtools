@@ -1,8 +1,9 @@
 """Pipelines and losses, wired by the names of values."""
 
 import inspect
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
+from typing import Any
 
 import torch
 from loguru import logger
@@ -13,8 +14,12 @@ from lightningtools.runtime import call_sampler
 # passed next to the values of a batch
 RESERVED_NAMES = {"step", "optimizer_idx"}
 
+TOTAL = "loss"  # sum of all losses, next to them
+VALIDATION = "val"  # losses of validation, next to those of each optimizer
+INFERENCE = "inference"  # pipeline of inference, next to those of each optimizer
 
-def check_batch(batch):
+
+def check_batch(batch: Mapping[str, Any]) -> None:
     if reserved := RESERVED_NAMES & set(batch):
         raise ValueError(f"{sorted(reserved)} in the batch are reserved, rename them.")
 
@@ -23,9 +28,11 @@ class OverwriteWarnings:
     """Warns once for each value that gets replaced, probably by accident."""
 
     def __init__(self):
-        self.seen = set()
+        self.seen: set[tuple[str, str]] = set()
 
-    def check(self, name, result, values, hint):
+    def check(
+        self, name: str, result: Iterable[str], values: Iterable[str], hint: str
+    ) -> None:
         for key in result:
             if key in values and (name, key) not in self.seen:
                 self.seen.add((name, key))
@@ -42,12 +49,12 @@ class Step:
     def __init__(
         self,
         call: BoundCall,
-        sampler=None,
-        start_step=-1,
-        cond=True,
-        enabled_optim=None,
-        freeze=False,
-        overwrite=False,
+        sampler: Callable[..., Any] | None = None,
+        start_step: int | Iterable[int] = -1,
+        cond: Any = True,
+        enabled_optim: str | None = None,
+        freeze: bool = False,
+        overwrite: bool = False,
     ):
         self.call = call
         self.name = call.name
@@ -60,7 +67,7 @@ class Step:
         self.freeze = freeze
         self.overwrite = overwrite
 
-    def skip_reason(self, step, optimizer):
+    def skip_reason(self, step: int, optimizer: str | None) -> str | None:
         if None not in (self.enabled_optim, optimizer) and (
             self.enabled_optim != optimizer
         ):
@@ -98,18 +105,20 @@ def explain_missing(error, skipped):
 class Pipeline:
     """Runs steps in order. Each one sees the batch and all previous outputs."""
 
-    def __init__(self, steps, optimizer_names=()):
+    def __init__(self, steps: Iterable[Step], optimizer_names: Sequence[str] = ()):
         self.steps = list(steps)
         self.optimizer_names = optimizer_names
         self.warnings = OverwriteWarnings()
-        self.skipped = {}
+        self.skipped: dict[str, str] = {}
 
-    def __call__(self, /, step=0, optimizer_idx=None, **batch):
+    def __call__(
+        self, /, step: int = 0, optimizer_idx: int | None = None, **batch: Any
+    ) -> dict[str, Any]:
         optimizer = (
             None if optimizer_idx is None else self.optimizer_names[int(optimizer_idx)]
         )
         context = {"step": step, "optimizer_idx": optimizer_idx}
-        outputs = {}
+        outputs: dict[str, Any] = {}
         self.skipped = {}
         for item in self.steps:
             if reason := item.skip_reason(step, optimizer):
@@ -132,25 +141,27 @@ class Pipeline:
 
 
 class Loss:
-    def __init__(self, call: BoundCall, scale=1, start_step=-1):
+    def __init__(self, call: BoundCall, scale: float = 1, start_step: int = -1):
         self.call = call
         self.scale = scale
         self.start_step = start_step
 
-    def __call__(self, values):
+    def __call__(self, values: Mapping[str, Any]) -> dict[str, Any]:
         return {k: v * self.scale for k, v in self.call(**values).items()}
 
 
 class LossSet:
     """Computes named losses. In the old config form, they also see previous losses."""
 
-    def __init__(self, losses, see_previous=False):
+    def __init__(self, losses: Iterable[Loss], see_previous: bool = False):
         self.losses = list(losses)
         self.see_previous = see_previous
         self.warnings = OverwriteWarnings()
 
-    def __call__(self, /, step=0, skipped=None, **values):
-        results = {}
+    def __call__(
+        self, /, step: int = 0, skipped: dict[str, str] | None = None, **values: Any
+    ) -> dict[str, Any]:
+        results: dict[str, Any] = {}
         for loss in self.losses:
             if step < loss.start_step:
                 continue

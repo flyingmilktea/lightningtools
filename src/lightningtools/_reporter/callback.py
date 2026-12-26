@@ -4,7 +4,7 @@ import lightning as L
 from loguru import logger
 
 from lightningtools import reporter
-from lightningtools._reporter import Run, Writer
+from lightningtools._reporter import TRAIN, Run, Writer
 
 
 class LightningWriter(Writer):
@@ -17,7 +17,7 @@ class LightningWriter(Writer):
 
     def write_scalars(self, values, step, **options):
         run = reporter.active
-        training = run is None or run.stage == "train"
+        training = run is None or run.stage == TRAIN
         self.pl_module.log_dict(
             values,
             **{"sync_dist": True, "on_step": training, "on_epoch": not training}
@@ -42,8 +42,8 @@ class ReporterCallback(L.Callback):
 
     def setup(self, trainer, pl_module, stage):
         # optimizers take turns on each step, log a full turn to cover all of them
-        # other lightning modules do not have optimizer_idx_map
-        turns = len(getattr(pl_module, "optimizer_idx_map", [None]))
+        # other lightning modules do not have optimizer_order
+        turns = len(getattr(pl_module, "optimizer_order", [None]))
         reporter.active = Run(
             LightningWriter(trainer, pl_module),
             reporter.write_fns,
@@ -80,10 +80,10 @@ class ReporterCallback(L.Callback):
             reporter.active.flush_delayed()
 
     def on_train_start(self, trainer, pl_module):
-        self.start_batch(trainer, "train")
+        self.start_batch(trainer, TRAIN)
 
     def on_train_batch_start(self, trainer, pl_module, batch, batch_idx):
-        self.start_batch(trainer, "train")
+        self.start_batch(trainer, TRAIN)
 
     def on_train_batch_end(self, *args, **kwargs):
         self.end_batch()

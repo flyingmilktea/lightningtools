@@ -7,10 +7,13 @@ in deployment, reporting does nothing.
 
 import sys
 import warnings
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from typing import Any
 
 import torch
+
+TRAIN = "train"  # every other stage, such as val, is averaged and prefixes its names
 
 
 class Writer:
@@ -20,10 +23,10 @@ class Writer:
     # logger decides when to log and averages by itself
     handles_scalars = False
 
-    def write_scalars(self, values, step, **options):
+    def write_scalars(self, values: Mapping[str, Any], step: int, **options: Any):
         raise NotImplementedError
 
-    def write_media(self, name, value, step):
+    def write_media(self, name: str, value: Any, step: int):
         raise NotImplementedError
 
 
@@ -51,7 +54,13 @@ class WandbWriter(Writer):
 class Run:
     """State of the reporter during one training, validation or test run."""
 
-    def __init__(self, writer, write_fns, log_every=50, turns=1):
+    def __init__(
+        self,
+        writer: Writer,
+        write_fns: Mapping[str, Callable[..., Any]],
+        log_every: int = 50,
+        turns: int = 1,
+    ):
         self.writer = writer
         self.write_fns = write_fns
         self.log_every = log_every
@@ -63,7 +72,7 @@ class Run:
         self.delayed: dict[str, dict[str, Any]] = {}
         self.totals: dict[str, tuple[Any, int]] = {}
 
-    def set_step(self, step, stage="train"):
+    def set_step(self, step: int, stage: str = TRAIN) -> None:
         """Call before each batch. In other stages than train, step is the training step
         reached so far, scalars are averaged, and media is only logged for the first batch.
         """
@@ -76,10 +85,10 @@ class Run:
 
     @property
     def prefix(self):
-        return "" if self.stage == "train" else f"{self.stage}_"
+        return "" if self.stage == TRAIN else f"{self.stage}_"
 
     def is_log_step(self):
-        if self.stage != "train":
+        if self.stage != TRAIN:
             return self.first_batch
         return self.step % self.log_every < self.turns
 
@@ -88,7 +97,7 @@ class Run:
             return
         if self.writer.handles_scalars:
             self.writer.write_scalars(values, self.step, **options)
-        elif self.stage != "train":
+        elif self.stage != TRAIN:
             for name, value in values.items():
                 total, count = self.totals.get(self.prefix + name, (0, 0))
                 self.totals[self.prefix + name] = (total + to_number(value), count + 1)
@@ -144,19 +153,19 @@ class Reporter:
     """
 
     def __init__(self):
-        self.write_fns = {}
+        self.write_fns: dict[str, Callable[..., Any]] = {}
         self.active: Run | None = None
         self.paused = False
         self.warned = False
 
-    def register(self, tag, fn):
+    def register(self, tag: str, fn: Callable[..., Any]) -> None:
         self.write_fns[tag] = fn
 
-    def register_dict(self, fns):
+    def register_dict(self, fns: Mapping[str, Callable[..., Any]]) -> None:
         self.write_fns.update(fns)
 
     @contextmanager
-    def run(self, writer, log_every=50, turns=1):
+    def run(self, writer: Writer, log_every: int = 50, turns: int = 1):
         """Activate the reporter for a training loop. Lightning uses ReporterCallback."""
         previous = self.active
         run = Run(writer, self.write_fns, log_every, turns)

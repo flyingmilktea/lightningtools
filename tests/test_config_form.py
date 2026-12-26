@@ -110,7 +110,7 @@ def test_repeat_gives_an_optimizer_more_turns(fit, load_config):
     cfg = load_config("gan", "+optimizers.d.repeat=3")
     module, _ = train(fit, cfg)
 
-    assert module.optimizer_idx_map == ["g", "d", "d", "d"]
+    assert module.optimizer_order == ["g", "d", "d", "d"]
     steps = [
         next(iter(optimizer.state.values()))["step"].item()
         for optimizer in module.trainer.optimizers
@@ -147,13 +147,13 @@ def test_null_removes_an_optimizer_and_a_loss(load_config):
     module = build_module(
         load_config("vocoder", "stage=adversarial", "optimizers.g.loss.adv=null")
     )
-    assert module.optimizer_idx_map == ["g", "d"]
+    assert module.optimizer_order == ["g", "d"]
     assert [x.call.name for x in module.losses["g"].losses] == ["loss_g mel"]
 
     module = build_module(
         load_config("vocoder", "stage=adversarial", "optimizers.d=null")
     )
-    assert module.optimizer_idx_map == ["g"]
+    assert module.optimizer_order == ["g"]
 
 
 def run(name, path, *overrides):
@@ -334,7 +334,7 @@ def test_subclass_with_config_at_the_top_level(load_config):
 
     assert isinstance(module, CustomModule)
     assert module.extra == 3
-    assert module.optimizer_idx_map == ["main"]
+    assert module.optimizer_order == ["main"]
 
 
 def scale(module, x, factor=2):

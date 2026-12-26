@@ -1,7 +1,8 @@
 """Calls functions with arguments picked by name. Only depends on torch."""
 
 import inspect
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 import torch
 
@@ -19,7 +20,14 @@ class BoundCall:
     does so if the result is not a dict yet.
     """
 
-    def __init__(self, name, fn, inputs=None, output=None, default_output=None):
+    def __init__(
+        self,
+        name: str,
+        fn: Callable[..., Any],
+        inputs: Mapping[str, str] | None = None,
+        output: str | None = None,
+        default_output: str | None = None,
+    ):
         self.name = name
         # to build the same call again after export
         self.wiring = {
@@ -55,16 +63,16 @@ class BoundCall:
             if (is_required or not inputs) and p.kind is not p.POSITIONAL_ONLY:
                 self.inputs[p.name] = p.name
 
-    def reads(self, name):
+    def reads(self, name: str) -> bool:
         return self.takes_everything or name in self.inputs.values()
 
-    def select(self, values):
+    def select(self, values: dict[str, Any]) -> dict[str, Any]:
         """The part of values that is used."""
         if self.takes_everything:
             return values
         return {v: values[v] for v in self.inputs.values() if v in values}
 
-    def __call__(self, /, **values):
+    def __call__(self, /, **values: Any) -> dict[str, Any]:
         missing = [
             v for k, v in self.inputs.items() if k in self.required and v not in values
         ]

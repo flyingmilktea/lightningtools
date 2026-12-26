@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any
 
 import torch
 from hydra.utils import get_object
@@ -12,8 +13,8 @@ EXAMPLE = Path(__file__).parent.parent / "examples" / "mnist"
 def test_mnist_model_trains_on_one_batch(monkeypatch):
     """Without the dataset, which needs a download."""
     monkeypatch.syspath_prepend(EXAMPLE)
-    cfg = OmegaConf.load(EXAMPLE / "configs" / "config.yaml")
-    module = build_module(cfg)
+    cfg: Any = OmegaConf.load(EXAMPLE / "configs" / "config.yaml")
+    module: Any = build_module(cfg)
     batch = {
         "image": torch.randint(256, (4, 1, 28, 28), dtype=torch.uint8),
         "label": torch.tensor([3, 1, 4, 1]),

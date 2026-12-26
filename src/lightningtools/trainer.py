@@ -4,7 +4,7 @@ import lightningtools._train_extra  # noqa: F401
 import inspect
 import traceback
 import warnings
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 import lightning as L
@@ -13,7 +13,7 @@ import torch
 from hydra.utils import get_class, instantiate
 from lightning.pytorch.callbacks import RichModelSummary
 from loguru import logger
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
@@ -23,7 +23,14 @@ from lightningtools.config import (
     make_plan,
     make_plan_from_full_form,
 )
-from lightningtools.pipeline import check_batch
+from lightningtools.pipeline import (
+    INFERENCE,
+    TOTAL,
+    VALIDATION,
+    OverwriteWarnings,
+    Pipeline,
+    check_batch,
+)
 from lightningtools.progress import ConsoleResults
 from lightningtools.utils import detach_any
 
@@ -48,25 +55,25 @@ class ParentReference:
 class BaseLightningModule(L.LightningModule):
     def __init__(
         self,
-        model,
-        lossfuncs=None,
-        optimizer_order=None,
-        train_stage="default",
-        gradient_clip_val=None,
-        optimizer=None,
-        inputs=None,
-        output=None,
-        loss=None,
-        sampler=None,
+        model: torch.nn.Module | Mapping[str, Any],
+        lossfuncs: Mapping[str, Any] | None = None,
+        optimizer_order: Iterable[str] | None = None,
+        train_stage: str = "default",
+        gradient_clip_val: float | None = None,
+        optimizer: Callable[..., Any] | None = None,
+        inputs: Mapping[str, str] | None = None,
+        output: str | None = None,
+        loss: Mapping[str, Any] | None = None,
+        sampler: Callable[..., Any] | None = None,
         *,
-        pipeline=None,
-        inference=None,
-        metrics=None,
-        scheduler=None,
-        scheduler_interval=None,
-        optimizers=None,
-        same_batch=False,
-        raise_eval_errors=False,
+        pipeline: Iterable[Mapping[str, Any]] | None = None,
+        inference: Iterable[Mapping[str, Any]] | None = None,
+        metrics: Mapping[str, Any] | None = None,
+        scheduler: Callable[..., Any] | None = None,
+        scheduler_interval: str | None = None,
+        optimizers: Mapping[str, Any] | None = None,
+        same_batch: bool = False,
+        raise_eval_errors: bool = False,
     ):
         """
         model is a module, or a dict of modules by name.
@@ -139,12 +146,13 @@ class BaseLightningModule(L.LightningModule):
         self.same_batch = same_batch
         self.raise_eval_errors = raise_eval_errors
         # names of optimizers in the order they take turns, repeated if set to
-        self.optimizer_idx_map: Any = plan.order
+        self.optimizer_order: list[str] = plan.order
         self.optimizer_configs = plan.optimizers
         self.losses = plan.losses
         self.metrics = plan.metrics
-        self.pipelines: dict[str, Any] = dict(plan.pipelines)
-        self.pipelines["inference"] = plan.inference
+        self.pipelines: dict[str, Pipeline | None] = dict(plan.pipelines)
+        self.pipelines[INFERENCE] = plan.inference
+        self.warnings = OverwriteWarnings()
         self.module_names = list(plan.modules)
         for name, module in plan.modules.items():
             if hasattr(BaseLightningModule, name) or name in vars(self):
@@ -170,23 +178,35 @@ class BaseLightningModule(L.LightningModule):
         return {k: getattr(self, k) for k in self.module_names}
 
     @property
-    def inference_pipeline(self):
-        if self.pipelines["inference"] is None:
+    def optimizer_idx_map(self) -> list[str]:
+        """Former name of optimizer_order."""
+        return self.optimizer_order
+
+    @property
+    def inference_pipeline(self) -> Pipeline:
+        pipeline = self.pipelines[INFERENCE]
+        if pipeline is None:
             raise ValueError(
                 "set `inference` in the config, there are several pipelines."
             )
-        return self.pipelines["inference"]
+        return pipeline
 
-    def forward(self, batch):
+    def forward(self, batch: Mapping[str, Any]) -> dict[str, Any]:
         check_batch(batch)
         return self.inference_pipeline(**batch, step=self.global_step)
 
-    def compute_loss(self, name, loss_name, batch, optimizer_idx=None):
+    def compute_loss(
+        self,
+        name: str,
+        loss_name: str,
+        batch: dict[str, Any],
+        optimizer_idx: int | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
         """Output of a pipeline, its losses by name with their total as loss, and what to
         log. None if there is nothing to train on.
         """
         check_batch(batch)
-        pipeline = self.pipelines[name]
+        pipeline: Any = self.pipelines[name]
         model_output = pipeline(
             **batch, optimizer_idx=optimizer_idx, step=self.global_step
         )
@@ -195,15 +215,19 @@ class BaseLightningModule(L.LightningModule):
         loss_dict = self.losses[loss_name](**values, **context)
         if len(loss_dict) == 0:
             return None
-        loss_dict["loss"] = sum(map(torch.mean, loss_dict.values()))
+        total = sum(map(torch.mean, loss_dict.values()))
+        if len(loss_dict) > 1:
+            hint = "one of the losses is called too. Rename that loss."
+            self.warnings.check("the total", [TOTAL], loss_dict, hint)
+        loss_dict[TOTAL] = total
         logs = dict(loss_dict)
-        if self.metrics is not None and name == self.optimizer_idx_map[0]:
+        if self.metrics is not None and name == self.optimizer_order[0]:
             with torch.no_grad():
                 logs |= self.metrics(**values, **context)
         return model_output, loss_dict, {k: mean(v) for k, v in logs.items()}
 
     def training_step(self, batch, batch_idx):
-        order = self.optimizer_idx_map
+        order = self.optimizer_order
         if not self.same_batch:
             return self.optimizer_step_on(batch, batch_idx, batch_idx % len(order))
         results = {}
@@ -224,18 +248,20 @@ class BaseLightningModule(L.LightningModule):
                 for result in results.values()
                 for k, v in result["model_output"].items()
             },
-            "loss": sum(result["loss"] for result in results.values()),
+            TOTAL: sum(result[TOTAL] for result in results.values()),
         }
 
-    def optimizer_step_on(self, batch, batch_idx, optimizer_idx):
-        stage_name = self.optimizer_idx_map[int(optimizer_idx)]
+    def optimizer_step_on(
+        self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
+    ) -> dict[str, Any] | None:
+        stage_name = self.optimizer_order[int(optimizer_idx)]
         if stage_name not in self.pipelines:
             return None
         result = self.compute_loss(stage_name, stage_name, batch, optimizer_idx)
         if result is None:
             return None
         model_output, loss_dict, logs = result
-        total_loss: Any = loss_dict["loss"]
+        total_loss: Any = loss_dict[TOTAL]
 
         if total_loss.requires_grad:
             opt = self.get_optimizer(optimizer_idx)
@@ -261,32 +287,32 @@ class BaseLightningModule(L.LightningModule):
         return {
             "loss_dict": detach_any(loss_dict),
             "model_output": detach_any(model_output),
-            "loss": total_loss.detach(),
+            TOTAL: total_loss.detach(),
         }
 
-    def get_optimizer(self, optimizer_idx) -> Any:
+    def get_optimizer(self, optimizer_idx: int) -> Any:
         optimizers = self.optimizers()
         if not isinstance(optimizers, list):
             return optimizers
         if not optimizers:
             return None
-        order = self.optimizer_idx_map
+        order = self.optimizer_order
         if len(optimizers) == len(order):
             return optimizers[optimizer_idx]
         # names that take several turns have a single optimizer
         return optimizers[list(dict.fromkeys(order)).index(order[optimizer_idx])]
 
-    def count_turns(self, batch_idx, optimizer_idx):
+    def count_turns(self, batch_idx: int, optimizer_idx: int) -> int:
         """How often this optimizer was used before in this epoch."""
-        order = self.optimizer_idx_map
+        order = self.optimizer_order
         name = order[optimizer_idx]
         rounds = batch_idx if self.same_batch else batch_idx // len(order)
         return rounds * order.count(name) + order[:optimizer_idx].count(name)
 
     def configure_optimizers(self):
         configs = {k: v for k, v in self.optimizer_configs.items() if v.optimizer}
-        if len(configs) != len(set(self.optimizer_idx_map)):
-            missing = sorted(set(self.optimizer_idx_map) - set(configs))
+        if len(configs) != len(set(self.optimizer_order)):
+            missing = sorted(set(self.optimizer_order) - set(configs))
             raise ValueError(
                 f"no optimizer is set for {missing}. Set it in the config or override "
                 "configure_optimizers."
@@ -308,7 +334,12 @@ class BaseLightningModule(L.LightningModule):
     def on_train_epoch_end(self):
         self.step_lr_schedulers("epoch", self.current_epoch)
 
-    def step_lr_schedulers(self, interval, current_idx, optimizer=None):
+    def step_lr_schedulers(
+        self,
+        interval: str,
+        current_idx: int,
+        optimizer: torch.optim.Optimizer | None = None,
+    ) -> None:
         """Lightning leaves schedulers to the user under manual optimization.
         Follows the interval and frequency set in configure_optimizers. ReduceLROnPlateau
         has to be stepped by the subclass, since lightning discards its monitor.
@@ -323,7 +354,7 @@ class BaseLightningModule(L.LightningModule):
             self.lr_scheduler_step(config.scheduler, None)
 
     def validation_step(self, batch, batch_idx):
-        result = self.compute_loss(self.optimizer_idx_map[0], "val", batch)
+        result = self.compute_loss(self.optimizer_order[0], VALIDATION, batch)
         if result is None:
             return None
         model_output, loss_dict, logs = result
@@ -333,7 +364,7 @@ class BaseLightningModule(L.LightningModule):
         return {
             "loss_dict": loss_dict,
             "model_output": model_output,
-            "loss": loss_dict["loss"],
+            TOTAL: loss_dict[TOTAL],
         }
 
     def run_log_eval(self, batch, model_output):
@@ -352,15 +383,15 @@ class BaseLightningModule(L.LightningModule):
     def configure_callbacks(self):
         return [RichModelSummary(max_depth=4), ReporterCallback(), ConsoleResults()]
 
-    def name_of_loss(self, batch_idx):
+    def name_of_loss(self, batch_idx: int) -> str:
         """Name of the total loss of this batch in the progress bar."""
-        order = self.optimizer_idx_map
+        order = self.optimizer_order
         if self.same_batch or len(set(order)) == 1:
             return "loss"
         return f"loss_{order[batch_idx % len(order)]}"
 
 
-def first_sample(batch):
+def first_sample(batch: Any) -> Any:
     """The first sample of a batch, also of lists and of nested batches."""
     if isinstance(batch, Mapping):
         return {k: first_sample(v) for k, v in batch.items()}
@@ -380,7 +411,7 @@ MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters) - {
 }
 
 
-def split_module_config(cfg) -> tuple[Any, dict[str, Any]]:
+def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
     """The class to train and its arguments. They are either all in lightning_module, or
     at the top level, where lightning_module can add a subclass and its other arguments.
     """
@@ -397,12 +428,14 @@ def split_module_config(cfg) -> tuple[Any, dict[str, Any]]:
     }
 
 
-def build_module(cfg):
+def build_module(cfg: DictConfig) -> BaseLightningModule:
     module_cls, params = split_module_config(cfg)
     return module_cls(**params)
 
 
-def load_pretrained_module(cfg, strict=False):
+def load_pretrained_module(
+    cfg: DictConfig, strict: bool = False
+) -> BaseLightningModule:
     """Build the module from config with weights, but no optimizer state, from last_ckpt.
 
     Without strict, weights that are missing on either side are only logged. Fails if none
