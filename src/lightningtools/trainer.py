@@ -24,6 +24,7 @@ from lightningtools.config import (
     make_plan_from_full_form,
 )
 from lightningtools.pipeline import check_batch
+from lightningtools.progress import ConsoleResults
 from lightningtools.utils import detach_any
 
 TARGET = "lightningtools.trainer.BaseLightningModule"
@@ -349,7 +350,14 @@ class BaseLightningModule(L.LightningModule):
             logger.error(e)
 
     def configure_callbacks(self):
-        return [RichModelSummary(max_depth=4), ReporterCallback()]
+        return [RichModelSummary(max_depth=4), ReporterCallback(), ConsoleResults()]
+
+    def name_of_loss(self, batch_idx):
+        """Name of the total loss of this batch in the progress bar."""
+        order = self.optimizer_idx_map
+        if self.same_batch or len(set(order)) == 1:
+            return "loss"
+        return f"loss_{order[batch_idx % len(order)]}"
 
 
 def first_sample(batch):

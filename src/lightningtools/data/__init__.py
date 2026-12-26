@@ -156,6 +156,13 @@ class DataModule(L.LightningDataModule):
         self.transform = transform
         self.train_options = options | dict(train_dataloader or {})
         self.val_options = options | dict(val_dataloader or {})
+        if "local_shuffle_buffer_size" not in self.train_options and any(
+            hasattr(dataset, "iter_torch_batches") for dataset in self.train_datasets
+        ):
+            logger.warning(
+                "training data from ray is not shuffled. Set local_shuffle_buffer_size, "
+                "or set it to null if the order is fine."
+            )
 
     def set_phase(self, stageindex):
         if stageindex >= len(self.train_datasets):

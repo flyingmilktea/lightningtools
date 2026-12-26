@@ -46,8 +46,24 @@ def adapt_override(argument):
     return f"++{key}={value}"
 
 
+def quiet_libraries():
+    """Hydra shows the info messages of all libraries, such as each web request."""
+    if logging.getLogger().level == logging.DEBUG:  # hydra.verbose=true
+        return
+    for name in ("httpx", "httpx2", "httpcore", "urllib3"):
+        if logging.getLogger(name).level == logging.NOTSET:
+            logging.getLogger(name).setLevel(logging.WARNING)
+    # it prints its messages itself, they would appear twice
+    logging.getLogger("huggingface_hub").propagate = False
+
+
 def hydra_entry_point(run):
     """Run with the config in ./configs, able to import python files in this folder."""
+
+    @functools.wraps(run)
+    def quiet_run(cfg):
+        quiet_libraries()
+        return run(cfg)
 
     @functools.wraps(run)
     def entry_point():
@@ -61,7 +77,7 @@ def hydra_entry_point(run):
             config_path=str(Path.cwd() / "configs"),
             config_name="config",
             version_base="1.3",
-        )(run)()
+        )(quiet_run)()
 
     return entry_point
 
@@ -78,6 +94,8 @@ def init_ray(options=None):
     ray_logger = logging.getLogger("ray")
     while ray_logger.hasHandlers():
         ray_logger.removeHandler(ray_logger.handlers[0])
+    # an execution plan for every epoch
+    logging.getLogger("ray.data").setLevel(logging.WARNING)
     if not ray.is_initialized():
         defaults: dict[str, Any] = {
             "runtime_env": {"worker_process_setup_hook": ignore_ray_warnings},

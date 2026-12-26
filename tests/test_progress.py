@@ -1,0 +1,83 @@
+import logging
+from types import SimpleNamespace
+
+import pytest
+import torch
+from conftest import ToyModule
+from loguru import logger
+
+from lightningtools.cli import quiet_libraries
+from lightningtools.data import DataModule
+from lightningtools.progress import ConsoleResults
+
+
+@pytest.fixture
+def messages():
+    seen = []
+    handler = logger.add(lambda message: seen.append(message.record["message"]))
+    yield seen
+    logger.remove(handler)
+
+
+def test_validation_results_are_printed_every_epoch(fit, messages):
+    fit(ToyModule(), val=True, max_epochs=2, num_sanity_val_steps=1)
+
+    results = [x for x in messages if x.startswith("epoch")]
+    assert len(results) == 2
+    assert results[0].startswith("epoch 0, step 20: valid/")
+    assert "valid/loss" in results[1]
+
+
+def test_training_results_are_printed_without_validation(fit, messages):
+    fit(ToyModule(), max_epochs=2)
+
+    results = [x for x in messages if x.startswith("epoch")]
+    assert len(results) == 2
+    assert "train_g/loss" in results[0]
+
+
+@pytest.mark.parametrize(
+    ("names", "shown"), [(("g",), {"loss"}), (("g", "d"), {"loss_g", "loss_d"})]
+)
+def test_progress_bar_shows_total_loss(fit, names, shown):
+    trainer = fit(ToyModule(names), enable_progress_bar=True)
+
+    bar = trainer.progress_bar_callback
+    metrics = bar.get_metrics(trainer, trainer.lightning_module)
+    assert shown <= set(metrics)
+    assert all(isinstance(metrics[name], float) for name in shown)
+
+
+def test_loss_is_not_read_on_every_step(fit, monkeypatch):
+    """Each read makes the GPU finish its work first."""
+    reads = []
+    item = torch.Tensor.item
+    monkeypatch.setattr(torch.Tensor, "item", lambda x: reads.append(x) or item(x))
+    monkeypatch.setattr(ConsoleResults, "refresh_every", 1000)
+
+    fit(ToyModule(), enable_progress_bar=True, log_every_n_steps=1000)
+
+    assert len(reads) < 10
+
+
+def test_web_requests_are_hidden_unless_verbose(monkeypatch):
+    request_logger = logging.getLogger("httpx")
+    monkeypatch.setattr(request_logger, "level", logging.NOTSET)
+    monkeypatch.setattr(logging.getLogger("huggingface_hub"), "propagate", True)
+    monkeypatch.setattr(logging.getLogger(), "level", logging.DEBUG)
+    quiet_libraries()
+    assert request_logger.level == logging.NOTSET
+
+    monkeypatch.setattr(logging.getLogger(), "level", logging.INFO)
+    quiet_libraries()
+    assert request_logger.level == logging.WARNING
+
+
+def test_unshuffled_ray_data_gives_a_warning(messages):
+    dataset = SimpleNamespace(iter_torch_batches=lambda **options: iter(()))
+
+    DataModule(train=dataset, local_shuffle_buffer_size=None)
+    assert not messages
+
+    DataModule(train=dataset, batch_size=2)
+    assert "not shuffled" in messages[0]
