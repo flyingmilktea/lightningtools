@@ -23,11 +23,9 @@ train = [
     "hydra-core>=1.4.0rc3; python_version >= '3.14'", # first series that runs on it
     "lightning>=2.1.3",
     "loguru",
-    "matplotlib>=3.8.2",
     "munch",
     "numpy",
     "rich",
-    "scipy>=1.11.4",
     "wandb",
 ]
 ray = [
@@ -45,8 +43,6 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "lightningtools[train,ray]",
-    "icecream>=2.1.3",
-    "tqdm>=4.65.0",
     "pre-commit>=4.2.0",
     "ty>=1.5.0",
     "pytest>=9.2.0",
@@ -54,6 +50,7 @@ dev = [
 ]
 examples = [
     "datasets>=5.2.0",
+    "pillow", # images of datasets
 ]
 
 [tool.pytest.ini_options]
