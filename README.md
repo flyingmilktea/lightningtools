@@ -150,7 +150,7 @@ pipeline:
 | `module` | Name of a module in `model` |
 | `fn` | Path of a function to call. With `module`, name of its method instead of `forward` |
 | `inputs` | `{argument: name of the value}`, for those with different names |
-| `output` | Name of the result. Not needed if it returns a dictionary |
+| `output` | Name of the result. Leave it out if it returns a dictionary, whose keys are the names |
 | `train_only` | Skip it in validation, inference and export, such as augmentation. Return it under the name of its input, so that the next nodes also work without it |
 | `freeze` | Run it without gradients |
 | `start_step` | Skip it before this training step |
@@ -264,6 +264,28 @@ lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true trainer.max_ep
 `load_optimizer=true` only the weights are loaded, and training starts again at epoch 0.
 
 If you set your own `ModelCheckpoint` in the callbacks, add `save_on_exception: true` to it.
+
+### Where checkpoints are saved
+
+Set the folder of the whole run, with its checkpoint, metrics and config:
+
+```sh
+lightning_trainer hydra.run.dir=runs/exp1   # saves runs/exp1/last.ckpt
+```
+
+A checkpoint that is already there is kept, and the new one is called `last-v1.ckpt`. The last
+line of the output has the path. To choose where and which checkpoints are saved, replace the
+default one:
+
+```yaml
+trainer:
+  callbacks:
+    - _target_: lightning.pytorch.callbacks.ModelCheckpoint
+      dirpath: checkpoints/exp1   # from the folder where the command runs
+      filename: "{epoch}"
+      save_last: true             # also as last.ckpt
+      save_on_exception: true     # also on errors and Ctrl-C
+```
 
 ### Averaged weights
 
