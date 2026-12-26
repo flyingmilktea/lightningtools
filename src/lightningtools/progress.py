@@ -21,8 +21,21 @@ class ConsoleResults(Callback):
         super().__init__()
         self.print_results = print_results
         self.last_update: dict[str, float] = {}
+        self.trained = False
+
+    def on_fit_start(self, trainer, pl_module):
+        self.trained = False
+
+    def on_fit_end(self, trainer, pl_module):
+        if trainer.ckpt_path is not None and not self.trained:
+            logger.warning(
+                f"nothing was trained, the checkpoint already has {trainer.current_epoch} "
+                f"epochs and {trainer.global_step} steps. max_epochs and max_steps of the "
+                "trainer are totals, so raise them to continue."
+            )
 
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        self.trained = True
         if not trainer.is_global_zero or trainer.progress_bar_callback is None:
             return
         # subclasses can return something else from training_step, or nothing

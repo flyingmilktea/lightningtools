@@ -3,6 +3,8 @@
 import json
 import subprocess
 import sys
+import traceback
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -16,7 +18,7 @@ from omegaconf import OmegaConf
 
 from lightningtools.binding import MissingInputError
 from lightningtools.cli import adapt_override, build_data, check_config
-from lightningtools.export import export_pipeline
+from lightningtools.export import export_pipeline, load_module
 from lightningtools.loading import build_module, load_pretrained_module
 from lightningtools.runtime import load
 from lightningtools.stages import drop_arguments
@@ -668,3 +670,58 @@ def test_train_only_node_with_a_new_name(load_config):
 
     with pytest.raises(MissingInputError, match="only runs in training, so its output"):
         build_module(cfg).forward({"image": torch.zeros(2, 4)})
+
+
+def test_batch_that_is_not_a_dict(fit, load_config):
+    cfg = load_config("classifier", "+data.transform=toy.as_tuples")
+
+    with pytest.raises(TypeError, match=r"has to be a dict .* not a tuple.*transform"):
+        train(fit, cfg)
+
+
+def test_export_without_the_stage_of_the_checkpoint(load_config, tmp_path):
+    trained = build_module(load_config("vocoder", "stage=adversarial"))
+    path = tmp_path / "last.ckpt"
+    torch.save(
+        {
+            "state_dict": trained.state_dict(),
+            "global_step": 1,
+            "pytorch-lightning_version": "2.6.0",
+        },
+        path,
+    )
+    cfg = load_config("vocoder", f"+last_ckpt={path}")
+
+    with pytest.raises(RuntimeError, match="Unexpected key") as error:
+        load_module(cfg, OmegaConf.create())
+    assert "including stage=..." in "".join(traceback.format_exception(error.value))
+
+
+def test_inference_is_needed_with_several_optimizers(load_config):
+    module = build_module(load_config("gan", "~inference"))
+
+    with pytest.raises(ValueError, match="set `inference` .* a list of nodes"):
+        module.forward({"noise": torch.zeros(2, 4)})
+
+
+def test_resuming_with_max_epochs_as_the_number_of_new_ones(tmp_path):
+    run("classifier", tmp_path / "first", "trainer.max_epochs=2")
+    resume = [f"last_ckpt={tmp_path}/first/last.ckpt", "load_optimizer=true"]
+    runs = {
+        "more": ["trainer.max_epochs=3"],
+        "same": ["trainer.max_epochs=2"],
+    }
+
+    with ThreadPoolExecutor() as pool:
+        started = {
+            k: pool.submit(run, "classifier", tmp_path / k, *resume, *v)
+            for k, v in runs.items()
+        }
+    logs = {k: v.result() for k, v in started.items()}
+
+    assert "nothing was trained" not in logs["more"]
+    assert "nothing was trained, the checkpoint already has 2 epochs" in logs["same"]
+    # lightning says this about our own callbacks otherwise
+    assert "will override existing callbacks" not in logs["more"]
+    with pytest.raises(AssertionError, match="max_epochs is the total"):
+        run("classifier", tmp_path / "less", *resume, "trainer.max_epochs=0")

@@ -20,6 +20,12 @@ INFERENCE = "inference"  # pipeline of inference, next to those of each optimize
 
 
 def check_batch(batch: Mapping[str, Any]) -> None:
+    if not hasattr(batch, "keys"):
+        raise TypeError(
+            f"a batch has to be a dict with a name for each value, not a "
+            f"{type(batch).__name__}. Return a dict from the dataset, or make one with "
+            "`transform` in `data`."
+        )
     if reserved := RESERVED_NAMES & set(batch):
         raise ValueError(f"{sorted(reserved)} in the batch are reserved, rename them.")
 

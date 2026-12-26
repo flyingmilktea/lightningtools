@@ -20,10 +20,12 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.utils import get_object, instantiate
 from lightning.pytorch.callbacks import Checkpoint, ModelCheckpoint
 from lightning.pytorch.loggers import CSVLogger
+from lightning.pytorch.utilities.exceptions import MisconfigurationException
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
 from lightningtools import ReporterCallback
+from lightningtools._notes import add_note
 from lightningtools.data import DataModule
 from lightningtools.loading import (
     build_module,
@@ -196,7 +198,15 @@ def main(cfg: DictConfig):
         lightning_module = build_module(cfg)
         lightning_module.set_config(cfg)
         with ignore_pickled_optimizers(last_ckpt):
-            trainer.fit(lightning_module, dm, ckpt_path=last_ckpt)
+            try:
+                trainer.fit(lightning_module, dm, ckpt_path=last_ckpt)
+            except MisconfigurationException as error:
+                if "restored a checkpoint with current_epoch" in str(error):
+                    add_note(
+                        error,
+                        "max_epochs is the total, including the epochs before resuming.",
+                    )
+                raise
     else:
         lightning_module = load_pretrained_module(cfg)
         lightning_module.set_config(cfg)

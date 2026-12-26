@@ -150,7 +150,8 @@ class BaseLightningModule(L.LightningModule):
         pipeline = self.pipelines[INFERENCE]
         if pipeline is None:
             raise ValueError(
-                "set `inference` in the config, there are several pipelines."
+                "set `inference` in the config, a list of nodes like `pipeline`. Each "
+                "optimizer has its own pipeline, so it is not clear which one to use."
             )
         return pipeline
 

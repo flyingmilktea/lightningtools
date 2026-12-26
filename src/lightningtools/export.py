@@ -300,7 +300,16 @@ def load_module(cfg: DictConfig, export_cfg: DictConfig) -> BaseLightningModule:
     if decay is not None and len(paths) == 1:
         raise ValueError(f"decay is for averaging, but there is only {paths[0]}.")
     OmegaConf.update(cfg, "last_ckpt", paths[0], force_add=True)
-    module = load_pretrained_module(cfg, strict=True)
+    try:
+        module = load_pretrained_module(cfg, strict=True)
+    except RuntimeError as error:
+        if "state_dict" in str(error):
+            add_note(
+                error,
+                f"The config does not match {paths[0]}. Use the same one as in training, "
+                "including stage=... if it was trained in a stage.",
+            )
+        raise
     if len(paths) > 1 or regular:
         module.load_state_dict(average_checkpoints(paths, decay, regular))
     return module
