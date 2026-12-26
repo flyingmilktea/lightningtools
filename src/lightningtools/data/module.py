@@ -144,7 +144,6 @@ class DataModule(L.LightningDataModule):
         **options: Any,
     ):
         super().__init__()
-        options.pop("safe", None)  # never had an effect, but is in older configs
         if (train is None) == (train_dataset is None):
             raise ValueError(
                 "set the training data with either train or train_dataset."

@@ -7,7 +7,6 @@ from conftest import ToyModule
 from loguru import logger
 from omegaconf import OmegaConf
 
-from lightningtools import loading, trainer
 from lightningtools.loading import (
     average_checkpoints,
     find_checkpoints,
@@ -27,7 +26,6 @@ def test_load_pretrained_module_without_optimizer(fit, tmp_path):
             "lightning_module": {
                 "_target_": "conftest.ToyModule",
                 "names": ["g"],
-                "train_stage": "finetune",
                 "activation": {"_target_": "torch.nn.Tanh"},
             },
         }
@@ -113,11 +111,6 @@ def test_other_objects_in_checkpoints_are_still_refused(tmp_path):
         pytest.raises(pickle.UnpicklingError, match="Unknown"),
     ):
         torch.load(tmp_path / "x.ckpt", weights_only=True)
-
-
-@pytest.mark.parametrize("name", ["build_module", "load_pretrained_module"])
-def test_former_import_paths_still_work(name):
-    assert getattr(trainer, name) is getattr(loading, name)
 
 
 def save_weights(path, step, value, dtype=torch.float32, **extra):

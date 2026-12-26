@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 import torch
-from conftest import ToyModule
 from hydra import compose, initialize_config_dir
 from lightning.pytorch.callbacks import ModelCheckpoint
 from loguru import logger
@@ -369,9 +368,10 @@ def test_default_checkpoint_has_a_fixed_name(tmp_path):
     )
 
 
-def test_checkpoint_of_the_old_form_loads(fit, tmp_path):
-    old: Any = ToyModule(("g",))
-    fit(old).save_checkpoint(tmp_path / "last.ckpt")
+def test_checkpoint_of_the_first_config_form_loads(tmp_path):
+    weights = {"g.weight": torch.rand(1, 4), "g.bias": torch.rand(1)}
+    checkpoint = {"state_dict": weights, "pytorch-lightning_version": "2.1.3"}
+    torch.save(checkpoint, tmp_path / "last.ckpt")
     cfg = OmegaConf.create(
         {
             "last_ckpt": str(tmp_path / "last.ckpt"),
@@ -389,7 +389,7 @@ def test_checkpoint_of_the_old_form_loads(fit, tmp_path):
 
     module: Any = load_pretrained_module(cfg, strict=True)
 
-    assert torch.equal(module.g.weight, old.g.weight)
+    assert torch.equal(module.g.weight, weights["g.weight"])
 
 
 class CustomModule(BaseLightningModule):
@@ -530,10 +530,7 @@ def test_missing_input_names_the_culprit():
     [
         {"loss": None},
         {"loss": {"loss": mean_square}},
-        {"lossfuncs": {}},
-        {"optimizer_order": ["g"]},
-        {"train_stage": "finetune"},
-        {"model": {"modules": {}}},
+        {"model": {"modules": {}, "pipelines": {}}},
     ],
 )
 def test_ambiguous_config_is_rejected(overrides):
@@ -547,7 +544,7 @@ def test_interrupted_training_saves_a_checkpoint(tmp_path):
             *(
                 sys.executable,
                 "-m",
-                "lightningtools.trainer",
+                "lightningtools.cli",
                 "--config-name",
                 "classifier",
             ),

@@ -2,7 +2,6 @@ import lightningtools._train_extra  # noqa: F401
 
 # isort: split
 import traceback
-import warnings
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -15,10 +14,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
 from lightningtools.config import (
-    OptimizerConfig,
-    is_full_form,
     make_plan,
-    make_plan_from_full_form,
 )
 from lightningtools.pipeline import (
     INFERENCE,
@@ -34,42 +30,24 @@ from lightningtools.utils import detach_any
 DEFAULT_MONITOR = "valid/loss"
 
 
-class ParentReference:
-    """Deprecated way for a module to reach the whole system as self.module()."""
-
-    def __init__(self, parent):
-        self.parent = parent
-
-    def __call__(self):
-        warnings.warn(
-            "self.module() will be removed, pass values through the pipeline instead.",
-            FutureWarning,
-            stacklevel=2,
-        )
-        return self.parent
-
-
 class BaseLightningModule(L.LightningModule):
     def __init__(
         self,
         model: torch.nn.Module | Mapping[str, Any],
-        lossfuncs: Mapping[str, Any] | None = None,
-        optimizer_order: Iterable[str] | None = None,
-        train_stage: str = "default",
-        gradient_clip_val: float | None = None,
-        optimizer: Callable[..., Any] | None = None,
+        *,
         inputs: Mapping[str, str] | None = None,
         output: str | None = None,
-        loss: Mapping[str, Any] | None = None,
         sampler: Callable[..., Any] | None = None,
-        *,
         pipeline: Iterable[Mapping[str, Any]] | None = None,
         inference: Iterable[Mapping[str, Any]] | None = None,
+        loss: Mapping[str, Any] | None = None,
         metrics: Mapping[str, Any] | None = None,
+        optimizer: Callable[..., Any] | None = None,
         scheduler: Callable[..., Any] | None = None,
         scheduler_interval: str | None = None,
         scheduler_monitor: str | None = None,
         optimizers: Mapping[str, Any] | None = None,
+        gradient_clip_val: float | None = None,
         same_batch: bool = False,
         raise_eval_errors: bool = False,
         print_results: bool = False,
@@ -97,56 +75,23 @@ class BaseLightningModule(L.LightningModule):
 
         compile runs modules through torch.compile in training. True is for all of them,
         otherwise a list of names, or a dict from names to arguments of torch.compile.
-
-        lossfuncs, optimizer_order and train_stage belong to the old form of the config,
-        which still works but will be removed.
         """
         super().__init__()
-        new_form = {
-            "inputs": inputs,
-            "output": output,
-            "sampler": sampler,
-            "pipeline": pipeline,
-            "inference": inference,
-            "loss": loss,
-            "metrics": metrics,
-            "scheduler": scheduler,
-            "scheduler_interval": scheduler_interval,
-            "scheduler_monitor": scheduler_monitor,
-            "optimizers": optimizers,
-        }
-        if is_full_form(model):
-            if extra := [k for k, v in new_form.items() if v is not None]:
-                raise ValueError(f"{extra} cannot be used with the old config form.")
-            warnings.warn(
-                "configs with modules, methods and loss_sets will stop working, see "
-                "'Moving from the old config form' in the README.",
-                FutureWarning,
-                stacklevel=2,
-            )
-            order = optimizer_order
-            if order is None:
-                order = list(model["pipelines"][train_stage])
-                if len(order) != 1:
-                    raise ValueError(
-                        f"optimizer_order is needed for pipelines {order}."
-                    )
-            plan = make_plan_from_full_form(model, lossfuncs, list(order), train_stage)
-            if optimizer is not None:
-                if len(plan.order) != 1:
-                    raise ValueError("optimizer only supports a single optimizer.")
-                plan.optimizers = {plan.order[0]: OptimizerConfig(optimizer)}
-        else:
-            if (
-                lossfuncs is not None
-                or optimizer_order is not None
-                or train_stage != "default"
-            ):
-                raise ValueError(
-                    "lossfuncs, optimizer_order and train_stage belong to the old config "
-                    "form, use loss, optimizers and files in configs/stage."
-                )
-            plan = make_plan(model, optimizer=optimizer, **new_form)
+        plan = make_plan(
+            model,
+            inputs=inputs,
+            output=output,
+            sampler=sampler,
+            pipeline=pipeline,
+            inference=inference,
+            loss=loss,
+            metrics=metrics,
+            optimizer=optimizer,
+            scheduler=scheduler,
+            scheduler_interval=scheduler_interval,
+            scheduler_monitor=scheduler_monitor,
+            optimizers=optimizers,
+        )
 
         self.automatic_optimization = False
         self.gradient_clip_val = gradient_clip_val
@@ -168,13 +113,6 @@ class BaseLightningModule(L.LightningModule):
             if hasattr(BaseLightningModule, name) or name in vars(self):
                 raise ValueError(f"{name} is used by lightning, rename that module.")
             setattr(self, name, module)
-            if is_full_form(model):
-                vars(module)["module"] = ParentReference(self)
-        for name, value in plan.buffers.items():
-            if torch.is_tensor(value):
-                self.register_buffer(name, value, persistent=False)
-            else:
-                setattr(self, name, value)
         self.compile_options = self.find_compiled(compile)
         self.param_group = plan.param_group or list(self.parameters())
 
@@ -206,11 +144,6 @@ class BaseLightningModule(L.LightningModule):
 
     def pipeline_modules(self):
         return {k: getattr(self, k) for k in self.module_names}
-
-    @property
-    def optimizer_idx_map(self) -> list[str]:
-        """Former name of optimizer_order."""
-        return self.optimizer_order
 
     @property
     def inference_pipeline(self) -> Pipeline:
@@ -285,8 +218,6 @@ class BaseLightningModule(L.LightningModule):
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
         optimizer_name = self.optimizer_order[int(optimizer_idx)]
-        if optimizer_name not in self.pipelines:
-            return None
         result = self.compute_loss(optimizer_name, optimizer_name, batch, optimizer_idx)
         if result is None:
             return None
@@ -471,23 +402,3 @@ def first_sample(batch: Any) -> Any:
 def mean(value):
     # metrics can also be plain numbers, or counts
     return value.float().mean() if torch.is_tensor(value) else value
-
-
-def __getattr__(name):
-    # former place of these, imported on use since loading.py needs this module
-    if name in ("build_module", "load_pretrained_module"):
-        from lightningtools import loading
-
-        return getattr(loading, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def main():
-    """Kept for scripts and python -m, see lightningtools.cli."""
-    from lightningtools import cli
-
-    cli.main()
-
-
-if __name__ == "__main__":
-    main()

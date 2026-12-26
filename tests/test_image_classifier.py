@@ -39,7 +39,7 @@ def trained(tmp_path_factory):
     path = tmp_path_factory.mktemp("train")
     run(
         "-m",
-        "lightningtools.trainer",
+        "lightningtools.cli",
         f"hydra.run.dir={path}",
         "+trainer.accelerator=cpu",
         cwd=PROJECT,

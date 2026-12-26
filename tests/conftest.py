@@ -1,7 +1,6 @@
 from typing import Any
 
 import lightning as L
-import munch
 import pytest
 import torch
 from lightning.pytorch.loggers import Logger
@@ -45,14 +44,13 @@ class ToyModule(BaseLightningModule):
     def __init__(
         self,
         names=("g",),
-        train_stage="default",
         activation=None,
         detach=(),
         lr=0.01,
         configure_schedulers=None,
     ):
-        def make_method(name, layer):
-            def method(x):
+        def make_method(name):
+            def method(layer, x):
                 reporter.report(f"direct_{name}", 1, tag="media")
                 reporter.delayed_report(f"delayed_{name}", tag="media", value=1)
                 y = layer(x)
@@ -63,38 +61,21 @@ class ToyModule(BaseLightningModule):
             return method
 
         def make_loss(name):
-            return lambda **kwargs: {f"l_{name}": kwargs[f"y_{name}"] ** 2}
+            return lambda **kwargs: kwargs[f"y_{name}"] ** 2
 
-        layers = {name: torch.nn.Linear(4, 1) for name in names}
-        model = {
-            "modules": {
-                name: {
-                    "modules": {name: layer},
-                    "methods": {"run": make_method(name, layer)},
-                }
-                for name, layer in layers.items()
-            },
-            "pipelines": {
-                train_stage: {name: [{"module": name, "fn": "run"}] for name in names}
-            },
-            "inference_pipeline": [{"module": names[0], "fn": "run"}],
-        }
-        lossfuncs = {
-            "loss_functions": {name: {"loss_fn": make_loss(name)} for name in names},
-            "loss_sets": {
-                train_stage: {name: [name] for name in names} | {"val": [names[0]]}
-            },
-        }
-        model_cfg = munch.munchify(model)
-        loss_cfg = munch.munchify(lossfuncs)
+        nodes = {name: {"module": name, "fn": make_method(name)} for name in names}
         super().__init__(
-            model_cfg,
-            loss_cfg,
-            optimizer_order=list(names),
-            train_stage=train_stage,
+            {name: torch.nn.Linear(4, 1) for name in names},
+            inference=[nodes[names[0]]],
+            optimizers={
+                name: {
+                    "params": [name],
+                    "pipeline": [nodes[name]],
+                    "loss": {f"l_{name}": make_loss(name)},
+                }
+                for name in names
+            },
         )
-        self.model_cfg = model_cfg
-        self.loss_cfg = loss_cfg
         self.names = names
         self.lr = lr
         self.activation = activation

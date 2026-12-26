@@ -100,10 +100,6 @@ def test_losses_do_not_replace_data(messages):
     assert LossSet(losses)(mel=1) == {"mel": 2, "other": 1}
     assert messages == []
 
-    # the old form lets losses see each other
-    assert LossSet(losses, see_previous=True)(mel=1) == {"mel": 2, "other": 2}
-    assert len(messages) == 1
-
 
 def test_loss_can_start_later():
     losses = LossSet([Loss(BoundCall("l", lambda x: x, default_output="l"), 2, 10)])

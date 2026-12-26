@@ -207,3 +207,7 @@ def main(cfg: DictConfig):
         trainer.fit(lightning_module, dm)
     if path := getattr(trainer.checkpoint_callback, "best_model_path", None):
         logger.info(f"checkpoint: {path}")
+
+
+if __name__ == "__main__":
+    main()

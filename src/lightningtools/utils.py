@@ -2,9 +2,6 @@ from functools import reduce
 
 import torch
 
-# former place, kept for existing configs
-from lightningtools.lr_schedulers import NoamLR  # noqa: F401
-
 
 def detach_list(model_output):
     return [detach_any(v) for v in model_output]

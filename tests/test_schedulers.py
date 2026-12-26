@@ -134,10 +134,3 @@ def test_dynamic_warmer_mode(mode, low, high):
 def test_dynamic_warmer_rejects_unknown_mode():
     with pytest.raises(ValueError, match="increase_when_above"):
         DynamicWarmerScheduler("weight", "loss", 2.0, 0.5, 10, 0.1, mode="up")
-
-
-def test_former_import_paths_still_work():
-    from lightningtools import scheduler, utils
-
-    assert scheduler.DynamicWarmerScheduler is DynamicWarmerScheduler
-    assert utils.NoamLR is NoamLR

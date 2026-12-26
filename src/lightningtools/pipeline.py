@@ -173,11 +173,10 @@ class MetricSet:
 
 
 class LossSet:
-    """Computes named losses. In the old config form, they also see previous losses."""
+    """Computes named losses."""
 
-    def __init__(self, losses: Iterable[Loss], see_previous: bool = False):
+    def __init__(self, losses: Iterable[Loss]):
         self.losses = list(losses)
-        self.see_previous = see_previous
         self.warnings = OverwriteWarnings()
 
     def __call__(
@@ -187,16 +186,11 @@ class LossSet:
         for loss in self.losses:
             if step < loss.start_step:
                 continue
-            seen = values | results if self.see_previous else values
             try:
-                result = loss(seen | {"step": step})
+                result = loss(values | {"step": step})
             except MissingInputError as error:
                 raise explain_missing(error, skipped) from None
             name = loss.call.name
             self.warnings.check(name, result, results, "another loss has returned.")
-            if self.see_previous:
-                self.warnings.check(
-                    name, result, values, "following losses get instead of the data."
-                )
             results |= result
         return results

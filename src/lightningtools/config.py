@@ -3,7 +3,7 @@
 import functools
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, TypeGuard
+from typing import Any
 
 import torch
 from hydra.utils import get_object
@@ -49,7 +49,6 @@ class Plan:
     metrics: MetricSet | None = None
     optimizers: dict[str, OptimizerConfig] = field(default_factory=dict)
     param_group: Any = None
-    buffers: dict[str, Any] = field(default_factory=dict)
 
 
 def drop_null(config: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -243,56 +242,3 @@ def group_parameters(
                 f"{name} is not trained, it is not in params of any optimizer."
             )
     return groups
-
-
-def is_full_form(model: Any) -> TypeGuard[Mapping[str, Any]]:
-    return isinstance(model, Mapping) and "modules" in model and "pipelines" in model
-
-
-def make_plan_from_full_form(model, lossfuncs, order, train_stage) -> Plan:
-    """The first config form, with modules, methods, pipelines and loss_sets by stage."""
-    modules, methods, buffers = {}, {}, {}
-    for name, item in model["modules"].items():
-        modules.update(item["modules"])
-        methods[name] = item["methods"]
-        buffers.update(item.get("buffers", {}))
-
-    def make_full_node(module, fn, **options):
-        return Node(BoundCall(module, methods[module][fn]), **options)
-
-    pipelines = {
-        name: Pipeline([make_full_node(**item) for item in items], order)
-        for name, items in model["pipelines"][train_stage].items()
-    }
-    losses = {}
-    if lossfuncs is not None:
-        functions = {
-            name: Loss(BoundCall(f"loss {name}", item["loss_fn"]), item.get("scale", 1))
-            for name, item in lossfuncs["loss_functions"].items()
-        }
-        losses = {
-            name: LossSet([functions[x] for x in names], see_previous=True)
-            for name, names in lossfuncs["loss_sets"][train_stage].items()
-        }
-
-    param_group: Any = None
-    if "param_group" in model:
-        param_group = {}
-        for name, names in model["param_group"].items():
-            group = torch.nn.ModuleDict()
-            for x in names:
-                group.update(model["modules"][x]["modules"])
-            param_group[name] = list(group.parameters())
-        grouped = {x for names in model["param_group"].values() for x in names}
-        for name, item in model["modules"].items():
-            if len(item["modules"]) and name not in grouped:
-                logger.warning(f"{name} does not belong to any param groups.")
-    return Plan(
-        modules=modules,
-        pipelines=pipelines,
-        losses=losses,
-        order=order,
-        inference=Pipeline([make_full_node(**x) for x in model["inference_pipeline"]]),
-        param_group=param_group,
-        buffers=buffers,
-    )

@@ -117,20 +117,6 @@ def test_single_optimizer_from_argument(fit):
     assert trainer.optimizers[0].param_groups[0]["lr"] == 0.5
 
 
-def test_optimizer_order_defaults_to_only_pipeline():
-    module = ToyModule()
-    model, lossfuncs = module.model_cfg, module.loss_cfg
-
-    assert BaseLightningModule(model, lossfuncs).optimizer_order == ["g"]
-
-
-def test_optimizer_order_is_required_for_multiple_pipelines():
-    module = ToyModule(("g", "d"))
-
-    with pytest.raises(ValueError, match="optimizer_order"):
-        BaseLightningModule(module.model_cfg, module.loss_cfg)
-
-
 def test_loss_named_like_the_total_gives_a_warning(fit):
 
     module: Any = ToyModule()
@@ -144,7 +130,3 @@ def test_loss_named_like_the_total_gives_a_warning(fit):
     logger.remove(handler)
 
     assert len([x for x in messages if "the total replaces `loss`" in x]) == 1
-
-
-def test_former_name_of_optimizer_order():
-    assert ToyModule(("g", "d")).optimizer_idx_map == ["g", "d"]

@@ -15,11 +15,7 @@ from lightningtools.trainer import BaseLightningModule
 
 TARGET = "lightningtools.trainer.BaseLightningModule"
 # arguments of BaseLightningModule that can be set at the top level of the config
-MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters) - {
-    "lossfuncs",
-    "optimizer_order",
-    "train_stage",
-}
+MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters)
 
 
 def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:

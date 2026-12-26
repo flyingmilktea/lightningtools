@@ -2,7 +2,6 @@ import traceback
 from functools import partial
 from typing import Any
 
-import munch
 import pytest
 import torch
 from hydra.utils import instantiate
@@ -41,47 +40,26 @@ class LanguageModel(torch.nn.Module):
 
 
 def make_flow_module():
-    encoder, velocity, decoder, discriminator = (
-        torch.nn.Linear(5, 3),
-        Velocity(),
-        torch.nn.Linear(4, 6),
-        torch.nn.Linear(6, 777),
-    )
-    model = {
-        "modules": {
-            "encoder": {
-                "modules": {"encoder": encoder},
-                "methods": {"run": lambda text: {"condition": encoder(text)}},
-            },
-            "velocity": {
-                "modules": {"velocity": velocity},
-                "methods": {
-                    "run": lambda x, t, condition: {
-                        "velocity": velocity(x, t, condition)
-                    }
-                },
-            },
-            "decoder": {
-                "modules": {"decoder": decoder},
-                "methods": {"run": lambda sample: {"wav": decoder(sample)}},
-            },
-            "discriminator": {
-                "modules": {"discriminator": discriminator},
-                "methods": {},
-            },
+    encoder = {"module": "encoder", "inputs": {"input": "text"}, "output": "condition"}
+    return BaseLightningModule(
+        {
+            "encoder": torch.nn.Linear(5, 3),
+            "velocity": Velocity(),
+            "decoder": torch.nn.Linear(4, 6),
+            "discriminator": torch.nn.Linear(6, 777),
         },
-        "pipelines": {"default": {"main": []}},
-        "inference_pipeline": [
-            {"module": "encoder", "fn": "run"},
+        pipeline=[encoder],
+        inference=[
+            encoder,
             {
                 "module": "velocity",
-                "fn": "run",
+                "output": "velocity",
                 "sampler": partial(samplers.euler, steps=4),
             },
-            {"module": "decoder", "fn": "run"},
+            {"module": "decoder", "inputs": {"input": "sample"}, "output": "wav"},
         ],
-    }
-    return BaseLightningModule(munch.munchify(model))
+        loss={"unused": lambda **kwargs: 0},
+    )
 
 
 def make_simple_module(model, **kwargs):

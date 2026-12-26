@@ -243,21 +243,29 @@ exact.
 
 ## Moving from the old config form
 
-Configs with `modules`, `methods` and `loss_sets` still work, with a warning. Checkpoints
-keep loading if modules keep their names.
+Configs with `modules`, `methods` and `loss_sets` do not work anymore. Checkpoints keep loading
+if modules keep their names.
 
 | Old | New |
 | --- | --- |
 | `lightning_module.model.modules` | `model`, with modules by name instead of factories |
 | `methods` | `fn: name_of_method` in nodes of a pipeline, `forward` by default |
+| `buffers` | `register_buffer` in the module that uses them |
 | `pipelines`, `loss_functions`, `loss_sets` | `pipeline` and `loss`, in `optimizers` if there are several |
 | `inference_pipeline` | `inference` |
 | `param_group`, `optimizer_order`, `configure_optimizers` | `optimizers`, with `params` and `repeat` |
 | `train_stage` | files in `configs/stage` |
-| `data_module.data_module` | `data` |
+| `data_module.data_module` | `data`, but the old one still works |
 
 Other changes:
 
+- `lightningtools.scheduler` is now `lightningtools.callbacks`, and `NoamLR` is in
+  `lightningtools.lr_schedulers`.
+- `build_module` and `load_pretrained_module` are in `lightningtools.loading`, and
+  `python -m lightningtools.trainer` is now `lightning_trainer`.
+- `optimizer_idx_map` is now `optimizer_order`, and `max_epoch_each_stage` of
+  `SwitchDataLoaderScheduler` is `max_epoch_each_phase`.
+- Modules cannot call `self.module()` anymore, pass values through the pipeline instead.
 - Training needs `lightningtools[train]`, and `ray` if used.
 - Old checkpoints with `NoamLR` contain an optimizer, which torch refuses to load.
   `lightning_trainer` handles this. In your own script, call `trainer.fit` inside
