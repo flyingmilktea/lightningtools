@@ -16,6 +16,8 @@ from lightningtools.trainer import BaseLightningModule
 TARGET = "lightningtools.trainer.BaseLightningModule"
 # arguments of BaseLightningModule that can be set at the top level of the config
 MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters)
+# arguments of the trainer that lightning does not allow with manual optimization
+CLIPPING_KEYS = ("gradient_clip_val", "gradient_clip_algorithm")
 # those that have an optimizer, scheduler or sampler in them
 DELAYED_KEYS = {
     "optimizer",
@@ -65,6 +67,13 @@ def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
         config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
         # plain lists and dicts, which is what most functions and modules expect
         convert = {"_convert_": "all"}
+    clip = (cfg.get("trainer") or {}).get("gradient_clip_val")
+    if clip is not None:
+        if config.get("gradient_clip_val") not in (None, clip):
+            raise ValueError(
+                "gradient_clip_val is also set in the trainer, remove one."
+            )
+        config["gradient_clip_val"] = clip
     return module_cls, {k: create(k, v, **convert) for k, v in config.items()}
 
 

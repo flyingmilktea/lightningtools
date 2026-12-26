@@ -21,6 +21,7 @@ from lightningtools.cli import (
     adapt_override,
     adapt_overrides,
     build_data,
+    build_trainer,
     check_config,
 )
 from lightningtools.export import export_pipeline, load_module
@@ -153,7 +154,7 @@ def test_stage_changes_only_what_it_sets(load_config):
 
 
 def test_stage_replaces_an_optimizer(tmp_path):
-    log = run("classifier", tmp_path, "stage=sgd")
+    log = run("classifier", tmp_path, "stage=sgd", "trainer.gradient_clip_val=0.5")
     assert "is now torch.optim.SGD, without ['betas'] of torch.optim.AdamW" in log
 
 
@@ -749,3 +750,22 @@ def test_scheduler_interval_has_to_be_chosen(load_config):
 
     with pytest.raises(ValueError, match="set scheduler_interval .* of main"):
         module.configure_optimizers()
+
+
+@pytest.mark.parametrize("target", [(), ("+trainer._target_=lightning.Trainer",)])
+def test_clipping_can_be_set_in_the_trainer(load_config, tmp_path, target):
+    clipping = "trainer.gradient_clip_val=0.5"
+    cfg = load_config(
+        "classifier", clipping, f"trainer.default_root_dir={tmp_path}", *target
+    )
+
+    if target:  # needs an output folder of hydra otherwise
+        assert build_trainer(cfg).gradient_clip_val is None
+    assert build_module(cfg).gradient_clip_val == 0.5
+
+    with pytest.raises(ValueError, match="remove one"):
+        build_module(load_config("classifier", clipping, "+gradient_clip_val=1"))
+    with pytest.raises(ValueError, match="can only be `norm`"):
+        build_trainer(
+            load_config("classifier", "trainer.gradient_clip_algorithm=value")
+        )
