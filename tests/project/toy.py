@@ -102,3 +102,12 @@ class Interrupt(L.Callback):
     def on_train_batch_end(self, trainer, pl_module, *args, **kwargs):
         if trainer.global_step == self.step:
             raise KeyboardInterrupt
+
+
+def shift(image):
+    """An augmentation that is easy to notice."""
+    return {"image": image + 100}
+
+
+def as_tuples(batch):
+    return batch["image"], batch["label"]

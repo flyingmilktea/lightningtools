@@ -1,5 +1,6 @@
 """The config form: every use case with the project in tests/project, and its rules."""
 
+import json
 import subprocess
 import sys
 from functools import partial
@@ -13,6 +14,7 @@ from lightning.pytorch.callbacks import ModelCheckpoint
 from loguru import logger
 from omegaconf import OmegaConf
 
+from lightningtools.binding import MissingInputError
 from lightningtools.cli import adapt_override, build_data, check_config
 from lightningtools.export import export_pipeline
 from lightningtools.loading import build_module, load_pretrained_module
@@ -633,3 +635,36 @@ def test_compile_only_in_training(fit, load_config, tmp_path, form):
 def test_compile_of_unknown_module_is_rejected(load_config):
     with pytest.raises(ValueError, match="generater"):
         build_module(load_config("gan", "+compile=[generater]"))
+
+
+def test_train_only_node_is_left_out_elsewhere(fit, load_config, tmp_path):
+    seen: set[tuple[bool, bool]] = set()
+    cfg = load_config("chain")
+    cfg.pipeline = [{"fn": "toy.shift", "train_only": True}, *cfg.pipeline]
+    module: Any = build_module(cfg)
+    handle = module.encoder.linear.register_forward_pre_hook(
+        lambda layer, args: seen.add(
+            (torch.is_grad_enabled(), bool((args[0] > 50).any()))
+        )
+    )
+
+    fit(module, datamodule=build_data(cfg), max_epochs=1)
+    with torch.no_grad():
+        module.forward({"image": torch.zeros(2, 4)})
+    handle.remove()
+    export_pipeline(module, {"image": torch.zeros(2, 4)}, tmp_path / "out")
+
+    # shifted in training, but not in validation and inference
+    assert seen == {(True, True), (False, False)}
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert [node["name"] for node in manifest["steps"]] == ["encoder", "decoder"]
+
+
+def test_train_only_node_with_a_new_name(load_config):
+    cfg = load_config("chain")
+    node = {"fn": "toy.shift", "train_only": True, "output": {"image": "shifted"}}
+    cfg.pipeline[0].inputs.x = "shifted"
+    cfg.pipeline = [node, *cfg.pipeline]
+
+    with pytest.raises(MissingInputError, match="only runs in training, so its output"):
+        build_module(cfg).forward({"image": torch.zeros(2, 4)})

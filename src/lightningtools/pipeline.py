@@ -43,7 +43,8 @@ class Node:
     """One entry of a pipeline, which calls a module or function.
 
     Skipped until start_step, if cond is false, or if another optimizer than
-    enabled_optim is active. overwrite silences the warning for replaced values.
+    enabled_optim is active. With train_only also in validation, inference and export.
+    overwrite silences the warning for replaced values.
     """
 
     def __init__(
@@ -55,6 +56,7 @@ class Node:
         enabled_optim: str | None = None,
         freeze: bool = False,
         overwrite: bool = False,
+        train_only: bool = False,
     ):
         self.call = call
         self.name = call.name
@@ -66,12 +68,15 @@ class Node:
         self.enabled_optim = enabled_optim
         self.freeze = freeze
         self.overwrite = overwrite
+        self.train_only = train_only
 
     def skip_reason(self, step: int, optimizer: str | None) -> str | None:
         if None not in (self.enabled_optim, optimizer) and (
             self.enabled_optim != optimizer
         ):
             return f"only runs for optimizer {self.enabled_optim}"
+        if self.train_only and optimizer is None:
+            return "only runs in training, so its output needs the name of its input"
         if step < self.start_step:
             return f"is skipped until step {self.start_step}"
         if not self.cond:

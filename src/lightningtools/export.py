@@ -226,7 +226,11 @@ def export_pipeline(
         raise FileExistsError(f"{path} is not empty.")
     module = module.cpu().eval()
     # start_step no longer matters after training
-    used = [node for node in module.inference_pipeline.nodes if node.cond]
+    used = [
+        node
+        for node in module.inference_pipeline.nodes
+        if node.cond and not node.train_only
+    ]
     if unknown := set(fallback) - {node.name for node in used}:
         raise ValueError(
             f"{sorted(unknown)} in fallback are not one of {[x.name for x in used]}."
