@@ -4,7 +4,7 @@ import lightning as L
 from loguru import logger
 
 from lightningtools import reporter
-from lightningtools._reporter import TRAIN, Run, Writer
+from lightningtools._reporter import TRAIN, Run, Writer, usable_step
 
 
 class LightningWriter(Writer):
@@ -27,14 +27,19 @@ class LightningWriter(Writer):
     def write_media(self, name, value, step):
         if not self.trainer.is_global_zero:
             return
-        logs = [getattr(x.experiment, "log", None) for x in self.trainer.loggers]
-        logs = [log for log in logs if callable(log)]
-        if not logs and not self.warned:
+        experiments = [
+            logger.experiment
+            for logger in self.trainer.loggers
+            if callable(getattr(logger.experiment, "log", None))
+        ]
+        if not experiments and not self.warned:
             self.warned = True
             logger.warning(f"{name} is not logged, since no logger supports media.")
-        for log in logs:
+        for experiment in experiments:
             # the step is committed by lightning when it logs scalars
-            log({name: value}, step=step, commit=False)
+            experiment.log(
+                {name: value}, step=usable_step(experiment, step), commit=False
+            )
 
 
 class ReporterCallback(L.Callback):

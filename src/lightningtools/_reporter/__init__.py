@@ -30,6 +30,14 @@ class Writer:
         raise NotImplementedError
 
 
+def usable_step(run: Any, step: int) -> int | None:
+    """wandb counts steps by itself, and drops values for a step it is already past. That
+    happens when logging often, or after resuming. None means its current step.
+    """
+    current = getattr(run, "step", None)
+    return None if isinstance(current, int) and current > step else step
+
+
 class WandbWriter(Writer):
     """Writes to the given wandb run, or the one started last."""
 
@@ -42,7 +50,7 @@ class WandbWriter(Writer):
         run = self.run or wandb.run
         if run is None:
             raise RuntimeError("call wandb.init() before reporting.")
-        run.log(values, step=step)
+        run.log(values, step=usable_step(run, step))
 
     def write_scalars(self, values, step, **options):
         self.log(values, step)

@@ -3,11 +3,12 @@ from typing import Any
 import lightning as L
 import pytest
 import torch
+import wandb
 from conftest import RecordingLogger, ToyDataset, ToyModule
-from lightning.pytorch.loggers import CSVLogger
+from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from loguru import logger
 
-from lightningtools import ReporterCallback, Writer, reporter
+from lightningtools import ReporterCallback, WandbWriter, Writer, reporter
 
 
 def test_delayed_media_is_logged(fit):
@@ -186,3 +187,40 @@ def test_pause():
             reporter.report("loss", 1)
 
     assert writer.scalars == []
+
+
+def test_media_is_kept_when_wandb_is_ahead():
+    """wandb drops values for steps before its own."""
+
+    class Experiment:
+        step = 10
+
+        def __init__(self):
+            self.steps = []
+
+        def log(self, values, step=None, commit=True):
+            self.steps.append(step)
+
+    run: Any = Experiment()
+    writer = WandbWriter(run)
+    writer.write_media("image", 1, step=5)
+    writer.write_media("image", 1, step=10)
+    writer.write_media("image", 1, step=20)
+
+    assert run.steps == [None, 10, 20]
+
+
+def test_media_reaches_wandb_when_logging_every_step(fit, tmp_path, monkeypatch, capfd):
+    monkeypatch.setenv("WANDB_MODE", "offline")
+    reporter.register("media", lambda value: wandb.Html(str(value)))
+
+    module = ToyModule()
+    # wandb is ahead of the training step after the first validation
+    options = {"max_epochs": 2, "log_every_n_steps": 1}
+    fit(module, val=True, logger=WandbLogger(save_dir=tmp_path), **options)
+    assert wandb.run is not None
+    wandb.finish()
+
+    output = "".join(capfd.readouterr())
+    assert "Run summary" in output
+    assert "less than" not in output
