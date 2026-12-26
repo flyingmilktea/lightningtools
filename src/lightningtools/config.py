@@ -32,7 +32,7 @@ class OptimizerConfig:
 
     optimizer: Any = None
     scheduler: Any = None
-    scheduler_interval: str = "epoch"
+    scheduler_interval: str | None = None  # step or epoch
     scheduler_monitor: str | None = None  # only for ReduceLROnPlateau
     params: list | None = None  # names of modules, or None for everything
 
@@ -190,6 +190,11 @@ def make_plan(
     params = dict(modules)  # without modules of losses
     for name, config in optimizers.items():
         config = drop_null(config)
+        interval = config.get("scheduler_interval")
+        reject(
+            interval not in (None, "step", "epoch"),
+            f"scheduler_interval is `step` or `epoch`, not `{interval}`.",
+        )
         where = "" if name == OPTIMIZER_NAME else f"optimizers.{name}."
         for key in ("pipeline", "loss"):
             reject(not config.get(key), f"`{where}{key}` is missing or empty.")

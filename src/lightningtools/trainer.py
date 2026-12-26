@@ -62,7 +62,8 @@ class BaseLightningModule(L.LightningModule):
 
         loss and metrics map names to functions. optimizer is a function from parameters
         to an optimizer, and scheduler from an optimizer to a scheduler.
-        ReduceLROnPlateau follows scheduler_monitor, by default valid/loss.
+        scheduler_interval says whether it is updated on every step or epoch.
+        ReduceLROnPlateau follows scheduler_monitor instead, by default valid/loss.
 
         optimizers replaces pipeline, loss, optimizer and scheduler when there are
         several, with one of each by name. They take turns on batches, or all run on
@@ -295,9 +296,15 @@ class BaseLightningModule(L.LightningModule):
                     self.scheduler_monitors[scheduler] = monitor
                 elif config.scheduler_monitor is not None:
                     raise ValueError("scheduler_monitor is only for ReduceLROnPlateau.")
+                elif config.scheduler_interval is None:
+                    raise ValueError(
+                        f"set scheduler_interval next to the scheduler of {name}. `step` "
+                        "updates the learning rate after each training step, as most "
+                        "warmups need, and `epoch` after each epoch."
+                    )
                 result[-1]["lr_scheduler"] = {
                     "scheduler": scheduler,
-                    "interval": config.scheduler_interval,
+                    "interval": config.scheduler_interval or "epoch",
                 }
         return result
 

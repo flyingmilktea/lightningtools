@@ -337,6 +337,7 @@ def make_module(**overrides) -> Any:
         ),
         ({"optimizers": {"g": {}}}, "cannot be combined with `optimizers`"),
         ({"loss": {"l": torch.nn.MSELoss}}, "is not a function"),
+        ({"scheduler_interval": "steps"}, "is `step` or `epoch`, not `steps`"),
         (
             {
                 "pipeline": None,
@@ -741,3 +742,10 @@ def test_resuming_with_max_epochs_as_the_number_of_new_ones(tmp_path):
 def test_stage_in_defaults_and_on_the_command_line(tmp_path):
     with pytest.raises(AssertionError, match="Remove it from `defaults`"):
         run("staged", tmp_path, "stage=sgd")
+
+
+def test_scheduler_interval_has_to_be_chosen(load_config):
+    module = build_module(load_config("scheduler", "~scheduler_interval"))
+
+    with pytest.raises(ValueError, match="set scheduler_interval .* of main"):
+        module.configure_optimizers()

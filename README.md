@@ -370,6 +370,7 @@ Other changes:
   `lightningtools.loading.ignore_pickled_optimizers(path)`.
 - `reporter` is not a callback anymore. `BaseLightningModule` and `lightning_trainer` add the
   new one, otherwise use `ReporterCallback()`.
+- `scheduler_interval` has no default anymore, it was `epoch`.
 - `nonechucks` and `hyperpyyaml` are not installed anymore, add them to your project if used.
 - `safe` of `DataModule` is replaced by `skip_errors`, which is on by default.
 
