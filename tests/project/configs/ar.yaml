@@ -1,4 +1,4 @@
-defaults: [common, _self_, {stage: null}]
+defaults: [common, _self_]
 model: {_target_: toy.LanguageModel}
 output: logits
 sampler: {_target_: lightningtools.samplers.autoregressive, max_new_tokens: 5}

@@ -1,7 +1,6 @@
 defaults:
   - common
   - _self_
-  - stage: null
 model:
   generator: {_target_: toy.Net}
   discriminator: {_target_: toy.Net, out: 1}

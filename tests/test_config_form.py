@@ -17,7 +17,12 @@ from loguru import logger
 from omegaconf import OmegaConf
 
 from lightningtools.binding import MissingInputError
-from lightningtools.cli import adapt_override, build_data, check_config
+from lightningtools.cli import (
+    adapt_override,
+    adapt_overrides,
+    build_data,
+    check_config,
+)
 from lightningtools.export import export_pipeline, load_module
 from lightningtools.loading import build_module, load_pretrained_module
 from lightningtools.runtime import load
@@ -36,7 +41,7 @@ def load_config(monkeypatch):
 
     def _load_config(name, *overrides):
         with initialize_config_dir(str(PROJECT / "configs"), version_base="1.3"):
-            return compose(name, list(overrides))
+            return compose(name, adapt_overrides(overrides))
 
     return _load_config
 
@@ -284,12 +289,16 @@ def test_two_stages_from_the_command_line(tmp_path):
         ("export.checkpoints=a=*.ckpt", "++export.checkpoints=a\\=*.ckpt"),
         # these can be config groups
         ("trainer=gpu", "trainer=gpu"),
-        ("stage=finetune", "stage=finetune"),
+        ("stage=finetune", "+stage@_global_=finetune"),
         ("model.lr=1", "model.lr=1"),
     ],
 )
 def test_adapt_override(argument, expected):
     assert adapt_override(argument) == expected
+
+
+def test_no_stage():
+    assert adapt_overrides(["stage=null", "stage=", "a=1"]) == ["a=1"]
 
 
 def test_everything_missing_is_listed_at_once(load_config):
@@ -664,11 +673,13 @@ def test_train_only_node_is_left_out_elsewhere(fit, load_config, tmp_path):
 
 def test_train_only_node_with_a_new_name(load_config):
     cfg = load_config("chain")
-    node = {"fn": "toy.shift", "train_only": True, "output": {"image": "shifted"}}
+    node = {"fn": "toy.shift", "train_only": True, "output": "shifted"}
     cfg.pipeline[0].inputs.x = "shifted"
     cfg.pipeline = [node, *cfg.pipeline]
 
-    with pytest.raises(MissingInputError, match="only runs in training, so its output"):
+    with pytest.raises(
+        MissingInputError, match="shift only runs in training, so its output"
+    ):
         build_module(cfg).forward({"image": torch.zeros(2, 4)})
 
 
@@ -725,3 +736,8 @@ def test_resuming_with_max_epochs_as_the_number_of_new_ones(tmp_path):
     assert "will override existing callbacks" not in logs["more"]
     with pytest.raises(AssertionError, match="max_epochs is the total"):
         run("classifier", tmp_path / "less", *resume, "trainer.max_epochs=0")
+
+
+def test_stage_in_defaults_and_on_the_command_line(tmp_path):
+    with pytest.raises(AssertionError, match="Remove it from `defaults`"):
+        run("staged", tmp_path, "stage=sgd")

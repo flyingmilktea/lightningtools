@@ -10,25 +10,56 @@ from omegaconf import DictConfig, OmegaConf, open_dict
 
 # how to create the object, not its arguments
 OPTIONS = {"_target_", "_partial_", "_convert_", "_recursive_"}
+# applies a stage to the whole config, also without `# @package _global_` in its file
+STAGE = "stage@_global_"
+
+
+def selected_stages() -> dict[str, str]:
+    """By how it was selected: STAGE on the command line, `stage` in the defaults list."""
+    choices = HydraConfig.get().runtime.choices
+    selected = {key: choices.get(key) for key in (STAGE, "stage")}
+    return {
+        k: v
+        for k, v in selected.items()
+        if isinstance(v, str) and v not in ("", "null")
+    }
+
+
+def describe_stage() -> str | None:
+    """None if the config does not come from hydra."""
+    if not HydraConfig.initialized():
+        return None
+    return next(iter(selected_stages().values()), "none")
 
 
 def drop_replaced_arguments(cfg: DictConfig) -> None:
     """Hydra merges a stage into the config key by key. When the stage changes a _target_,
     arguments of the old one would stay, and be used if the new one has the same names.
     """
-    run = HydraConfig.get()
-    stage = run.runtime.choices.get("stage")
-    if stage is None or not isinstance(stage, str) or stage == "null":
+    selected = selected_stages()
+    if not selected:
         return
+    if len(selected) > 1:
+        raise ValueError(
+            f"stage {selected['stage']} is set in `defaults` of the config, so "
+            f"stage={selected[STAGE]} cannot be used too. Remove it from `defaults`."
+        )
+    ((key, stage),) = selected.items()
+    if key == "stage" and OmegaConf.is_dict(cfg.get("stage")):
+        raise ValueError(
+            f"stage {stage} in `defaults` has no effect. Remove it there and use "
+            f"stage={stage} on the command line."
+        )
+    run = HydraConfig.get()
     overrides = list(run.overrides.task)
-    without_stage = [x for x in overrides if x.lstrip("+").split("=")[0] != "stage"]
-    if not any(x.startswith("+stage=") for x in overrides):
+    without_stage = [x for x in overrides if x.lstrip("+").split("=")[0] != STAGE]
+    if key == "stage":
         without_stage.append("~stage")
     base = hydra.compose(run.job.config_name, without_stage)
     drop_arguments(
         cfg,
         to_dict(base),
-        to_dict(hydra.compose(f"stage/{stage}")),
+        to_dict(hydra.compose(overrides=[f"+{STAGE}={stage}"])),
         {x.lstrip("+~").split("=")[0] for x in overrides},
     )
 

@@ -1,4 +1,4 @@
-defaults: [common, _self_, {stage: null}]
+defaults: [common, _self_]
 model:
   velocity: {_target_: toy.Velocity}
 pipeline:

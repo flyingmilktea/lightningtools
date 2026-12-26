@@ -143,26 +143,18 @@ fine-tuning. It is a file in `configs/stage` with only what is different from th
 
 ```yaml
 # configs/stage/finetune.yaml
-# @package _global_
 optimizer: {lr: 1e-5}
+trainer: {max_epochs: 2}
 ```
 
-The line with `@package` is needed. It tells hydra to apply the file to the whole config,
-instead of to a key named `stage`. The main config has to list stages at its top:
-
-```yaml
-# configs/config.yaml
-defaults:
-  - _self_        # this file
-  - stage: null   # then a stage on top of it, none by default
-```
-
-Then select one, and start from the weights of the run before it:
+Select it on the command line, and start from the weights of the run before it:
 
 ```sh
 lightning_trainer stage=finetune last_ckpt=path/to/last.ckpt
 lightning_export stage=finetune last_ckpt=path/to/finetuned.ckpt
 ```
+
+This is a new run that starts at epoch 0, so `max_epochs` is the number of epochs of the stage.
 
 Dictionaries are merged, lists are replaced, and `null` removes an entry. To go from one
 optimizer to several, a stage therefore sets `optimizer`, `pipeline` and `loss` to `null` and

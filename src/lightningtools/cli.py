@@ -32,7 +32,7 @@ from lightningtools.loading import (
     ignore_pickled_optimizers,
     load_pretrained_module,
 )
-from lightningtools.stages import drop_replaced_arguments
+from lightningtools.stages import STAGE, drop_replaced_arguments
 
 # also save on errors and ctrl-c, which older versions of lightning cannot
 CHECKPOINT_OPTIONS: dict[str, Any] = (
@@ -51,6 +51,8 @@ def adapt_override(argument):
     """Let options with a default be set without `+`, even if the config lacks them, and
     allow = in paths of checkpoints. Hydra rejects both.
     """
+    if match := re.fullmatch(r"\+?stage=(.*)", argument):
+        return f"+{STAGE}={match[1]}"
     if not re.match(
         r"(last_ckpt|load_optimizer|seed|print_results|compile)=|(trainer|ray|export)\.",
         argument,
@@ -60,6 +62,12 @@ def adapt_override(argument):
     if key in ("last_ckpt", "export.checkpoints") and not re.search(r"[\\'\"]", value):
         value = value.replace("=", "\\=")
     return f"++{key}={value}"
+
+
+def adapt_overrides(arguments):
+    # hydra does not accept null for a group that is not in the defaults list
+    without_null = [x for x in arguments if not re.fullmatch(r"\+?stage=(null)?", x)]
+    return [adapt_override(x) for x in without_null]
 
 
 def quiet_libraries():
@@ -85,7 +93,7 @@ def hydra_entry_point(run):
     @functools.wraps(run)
     def entry_point():
         register_resolvers()
-        sys.argv[1:] = map(adapt_override, sys.argv[1:])
+        sys.argv[1:] = adapt_overrides(sys.argv[1:])
         # same as python -m, which installed scripts do not do
         if str(Path.cwd()) not in sys.path and "" not in sys.path:
             sys.path.insert(0, str(Path.cwd()))
