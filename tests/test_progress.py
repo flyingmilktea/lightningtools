@@ -1,9 +1,11 @@
 import logging
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import torch
 from conftest import ToyModule
+from lightning.pytorch.callbacks import Callback
 from loguru import logger
 
 from lightningtools.cli import quiet_libraries
@@ -91,3 +93,20 @@ def test_unshuffled_ray_data_gives_a_warning(messages):
 
     DataModule(train=dataset, batch_size=2)
     assert "not shuffled" in messages[0]
+
+
+@pytest.mark.parametrize("names", [("g",), ("g", "d")])
+def test_progress_bar_ends_with_the_last_loss(fit, names):
+    """Also if the epoch is shorter than the time between updates."""
+    module = ToyModule(names)
+    losses = {}
+
+    class Record(Callback):
+        def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+            losses[pl_module.name_of_loss(batch_idx)] = outputs["loss"].item()
+
+    trainer = fit(module, enable_progress_bar=True, callbacks=[Record()])
+
+    bar: Any = trainer.progress_bar_callback
+    shown = bar.get_metrics(trainer, module)
+    assert {name: shown[name] for name in losses} == losses
