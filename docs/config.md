@@ -1,0 +1,111 @@
+# Config
+
+How to set up pipelines, stages and schedulers. The [README](../README.md) has the basics.
+
+## Creating objects and passing functions
+
+`_target_` creates an object or calls a function, with the rest as arguments. `optimizer`,
+`scheduler` and `sampler` are different: the library calls them later, and adds the
+parameters, optimizer or network they need. Anywhere else, add `_partial_: true` to pass on a
+function with some arguments set, instead of its result:
+
+```yaml
+loss:
+  ce:
+    fn: {_target_: torch.nn.functional.cross_entropy, _partial_: true, label_smoothing: 0.1}
+    inputs: {input: logits, target: label}
+```
+
+A function as an argument, such as for `LambdaLR`, needs `_partial_: true`:
+
+```yaml
+scheduler:
+  _target_: torch.optim.lr_scheduler.LambdaLR
+  lr_lambda: {_target_: my_project.warmup, _partial_: true}   # def warmup(step): ...
+scheduler_interval: step
+```
+
+## Pipelines
+
+A pipeline is a list of nodes, which run in order. Each node calls a module or a function, and
+can use the values of the batch and of all nodes before it:
+
+```yaml
+pipeline:
+  - {fn: my_project.add_noise, train_only: true}   # def add_noise(image): return {"image": ...}
+  - {module: encoder, inputs: {x: image}, output: latent}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+```
+
+| Option of a node | |
+| --- | --- |
+| `module` | Name of a module in `model` |
+| `fn` | Path of a function to call. With `module`, name of its method instead of `forward` |
+| `inputs` | `{argument: name of the value}`, for those with different names |
+| `output` | Name of the result. Leave it out if it returns a dictionary, whose keys are the names |
+| `train_only` | Skip it in validation, inference and export, such as augmentation. Return it under the name of its input, so that the next nodes also work without it |
+| `freeze` | Run it without gradients |
+| `start_step` | Skip it before this training step |
+| `cond` | Skip it if false |
+| `sampler` | Function that calls the module in a loop, see [Deployment](deployment.md) |
+| `overwrite` | Do not warn when it replaces a value that it does not take as input |
+
+`loss` can have several entries, which are added up. They also take `start_step`, and `scale` to
+multiply them with.
+
+`pipeline` is what runs in training and validation. `inference` is what gets exported, and is a
+list of nodes too. With one optimizer you can leave it out to use `pipeline`. With several, each
+optimizer has a complete pipeline of its own, including any augmentation, so `inference` has to
+be set:
+
+```yaml
+inference:
+  - {module: encoder, inputs: {x: image}, output: latent}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+```
+
+| Option of each entry in `optimizers` | |
+| --- | --- |
+| `params` | Names of the modules in `model` that it trains |
+| `optimizer`, `scheduler`, `pipeline`, `loss` | Same as at the top level with one optimizer |
+| `repeat` | Number of turns in a row, 1 by default |
+
+Optimizers take turns, one batch each. `same_batch: true` at the top level runs all of them on
+every batch.
+
+To use a module of another library in your own way, set `fn` to the path of a function. It
+gets the module as its first argument, and the weights keep their names:
+
+```yaml
+model:
+  llm: {_target_: transformers.LlamaForCausalLM.from_pretrained, _args_: [my/model]}
+pipeline:
+  - {module: llm, fn: my_project.steps.forward}   # def forward(llm, tokens): ...
+```
+
+## Stages
+
+Use a stage to train in several runs with different settings, such as pretraining and then
+fine-tuning. It is a file in `configs/stage` with only what is different from the main config:
+
+```yaml
+# configs/stage/finetune.yaml
+optimizer: {lr: 1e-5}
+trainer: {max_epochs: 2}
+```
+
+Select it on the command line, and start from the weights of the run before it:
+
+```sh
+lightning_trainer stage=finetune last_ckpt=path/to/last.ckpt
+lightning_export stage=finetune last_ckpt=path/to/finetuned.ckpt
+```
+
+This is a new run that starts at epoch 0, so `max_epochs` is the number of epochs of the stage.
+
+Dictionaries are merged, lists are replaced, and `null` removes an entry. To go from one
+optimizer to several, a stage therefore sets `optimizer`, `pipeline` and `loss` to `null` and
+adds `optimizers`, see [adversarial.yaml](../tests/project/configs/stage/adversarial.yaml).
+
+When a stage changes a `_target_`, for example to another optimizer, the arguments of the old
+one are dropped. Set the ones to keep again.

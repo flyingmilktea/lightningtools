@@ -1,20 +1,11 @@
 # Lightning tools
-Customization on top of pytorch-lightning for quick and easy experimentations. Inspired by
 
-1. [Speechbrain's](https://github.com/speechbrain/speechbrain) mixed yaml configuration, dependency injection and code customization approach.
-2. [Pytorch-lightning's](https://github.com/PyTorchLightning/pytorch-lightning) Modular approach.
-3. [AWS Cloudformation's](https://aws.amazon.com/cloudformation/) Infrastucture-as-code
+Train PyTorch models from a config, on top of
+[PyTorch Lightning](https://github.com/Lightning-AI/pytorch-lightning) and
+[Hydra](https://hydra.cc). The config lists the model, losses, optimizer and data, which are
+connected by the names of values. A trained model can be exported to run with only torch.
 
-## Principles
-- Plug-and-playable loss functions, models, data-modules and loggers.
-- Configuration-as-code
-- Pass by name, minimal pass by position
-- Functional and high composability
-- Dependency injection
-
-## Getting started
-
-The [MNIST example](examples/mnist) covers training, resuming, export and prediction.
+Inspired by the configs of [SpeechBrain](https://github.com/speechbrain/speechbrain).
 
 ## Install
 
@@ -24,11 +15,12 @@ The [MNIST example](examples/mnist) covers training, resuming, export and predic
 | `lightningtools[train]` | Training |
 | `lightningtools[train,ray]` | Training with ray datasets |
 
-## Usage
+## Getting started
+
+The [MNIST example](examples/mnist) covers training, resuming, export and prediction.
 
 Put the config in `configs/config.yaml` and run `lightning_trainer` from the folder that has
-`configs`. The simplest config has one model and one optimizer, see the full
-[MNIST config](examples/mnist/configs/config.yaml):
+`configs`. The simplest config has one model and one optimizer:
 
 ```yaml
 model: {_target_: my_project.Classifier}
@@ -50,39 +42,12 @@ trainer: {max_epochs: 3}    # arguments of lightning.Trainer
 Losses and metrics are the path of a function. Arguments are matched by name with the
 batch and the outputs of the model, unless `inputs` says otherwise.
 
-`_target_` creates an object or calls a function, with the rest as arguments. `optimizer`,
-`scheduler` and `sampler` are different: the library calls them later, and adds the
-parameters, optimizer or network they need. Anywhere else, add `_partial_: true` to pass on a
-function with some arguments set, instead of its result:
-
-```yaml
-loss:
-  ce:
-    fn: {_target_: torch.nn.functional.cross_entropy, _partial_: true, label_smoothing: 0.1}
-    inputs: {input: logits, target: label}
-```
-
-| To | Add | Example |
-| --- | --- | --- |
-| Schedule the learning rate | `scheduler`, with `scheduler_interval` set to `step` or `epoch`, or `scheduler_monitor` for `ReduceLROnPlateau` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
-| Clip gradients | `gradient_clip_val` in `trainer`, which limits their norm | |
-| Chain several modules | names in `model`, and `pipeline` | [chain.yaml](tests/project/configs/chain.yaml) |
-| Train diffusion or flow matching | `inference` with a sampler | [flow.yaml](tests/project/configs/flow.yaml) |
-| Generate tokens | `sampler` | [ar.yaml](tests/project/configs/ar.yaml) |
-| Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](tests/project/configs/gan.yaml) |
-| Train in stages | a file in `configs/stage` | [adversarial.yaml](tests/project/configs/stage/adversarial.yaml) |
+`_target_` creates an object or calls a function, with the rest as arguments. See
+[Config](docs/config.md#creating-objects-and-passing-functions) for how to pass on a function
+instead of calling it.
 
 A misspelled setting is an error, also at the top level if it looks like one of ours. Other
 settings at the top level are left to your project.
-
-The random seed is 42, unless you set `seed`.
-
-To log the learning rate, add
-`{_target_: lightning.pytorch.callbacks.LearningRateMonitor}` to `callbacks` of the trainer.
-
-Each run writes to a new folder, `outputs/<date>/<time>`: metrics in `metrics.csv`, the
-checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `valid/`, or
-with `train_` and the name of the optimizer, which is `main` if there is only one.
 
 Before training, a summary shows what is going to run. Check it after changing the config, for
 things that are missing or are not what you meant:
@@ -102,13 +67,13 @@ things that are missing or are not what you meant:
 └───────────┴───────────────────────────────────────────────────────┘
 ```
 
-The table above it has the parameters and FLOPs of each module. FLOPs are those of one training
-sample, without the backward pass. They stay 0 for streaming and ray datasets, and with several
-GPUs.
+Each run writes to a new folder, `outputs/<date>/<time>`: metrics in `metrics.csv`, the
+checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `valid/`, or
+with `train_` and the name of the optimizer, which is `main` if there is only one.
 
-`enable_model_summary: false` in `trainer` turns both off.
+The random seed is 42, unless you set `seed`.
 
-### From a training loop
+## Coming from a training loop
 
 | In your loop | In the config |
 | --- | --- |
@@ -122,241 +87,19 @@ GPUs.
 | `scheduler.step()` after each batch | `scheduler` and `scheduler_interval: step` |
 | `scheduler.step()` after each epoch | `scheduler` and `scheduler_interval: epoch` |
 | Accuracy in the validation loop | `metrics` |
-| `torch.save` | Nothing, see [Stopping and resuming](#stopping-and-resuming) |
+| `torch.save` | Nothing, see [Stopping and resuming](docs/training.md#stopping-and-resuming) |
 
-A function as an argument, such as for `LambdaLR`, needs `_partial_: true`:
-
-```yaml
-scheduler:
-  _target_: torch.optim.lr_scheduler.LambdaLR
-  lr_lambda: {_target_: my_project.warmup, _partial_: true}   # def warmup(step): ...
-scheduler_interval: step
-```
-
-### Pipelines
-
-A pipeline is a list of nodes, which run in order. Each node calls a module or a function, and
-can use the values of the batch and of all nodes before it:
-
-```yaml
-pipeline:
-  - {fn: my_project.add_noise, train_only: true}   # def add_noise(image): return {"image": ...}
-  - {module: encoder, inputs: {x: image}, output: latent}
-  - {module: decoder, inputs: {x: latent}, output: reconstruction}
-```
-
-| Option of a node | |
-| --- | --- |
-| `module` | Name of a module in `model` |
-| `fn` | Path of a function to call. With `module`, name of its method instead of `forward` |
-| `inputs` | `{argument: name of the value}`, for those with different names |
-| `output` | Name of the result. Leave it out if it returns a dictionary, whose keys are the names |
-| `train_only` | Skip it in validation, inference and export, such as augmentation. Return it under the name of its input, so that the next nodes also work without it |
-| `freeze` | Run it without gradients |
-| `start_step` | Skip it before this training step |
-| `cond` | Skip it if false |
-| `sampler` | Function that calls the module in a loop, see [Deployment](#deployment) |
-| `overwrite` | Do not warn when it replaces a value that it does not take as input |
-
-`loss` can have several entries, which are added up. They also take `start_step`, and `scale` to
-multiply them with.
-
-`pipeline` is what runs in training and validation. `inference` is what gets exported, and is a
-list of nodes too. With one optimizer you can leave it out to use `pipeline`. With several, each
-optimizer has a complete pipeline of its own, including any augmentation, so `inference` has to
-be set:
-
-```yaml
-inference:
-  - {module: encoder, inputs: {x: image}, output: latent}
-  - {module: decoder, inputs: {x: latent}, output: reconstruction}
-```
-
-| Option of each entry in `optimizers` | |
-| --- | --- |
-| `params` | Names of the modules in `model` that it trains |
-| `optimizer`, `scheduler`, `pipeline`, `loss` | Same as at the top level with one optimizer |
-| `repeat` | Number of turns in a row, 1 by default |
-
-Optimizers take turns, one batch each. `same_batch: true` at the top level runs all of them on
-every batch.
-
-To use a module of another library in your own way, set `fn` to the path of a function. It
-gets the module as its first argument, and the weights keep their names:
-
-```yaml
-model:
-  llm: {_target_: transformers.LlamaForCausalLM.from_pretrained, _args_: [my/model]}
-pipeline:
-  - {module: llm, fn: my_project.steps.forward}   # def forward(llm, tokens): ...
-```
-
-### Stages
-
-Use a stage to train in several runs with different settings, such as pretraining and then
-fine-tuning. It is a file in `configs/stage` with only what is different from the main config:
-
-```yaml
-# configs/stage/finetune.yaml
-optimizer: {lr: 1e-5}
-trainer: {max_epochs: 2}
-```
-
-Select it on the command line, and start from the weights of the run before it:
+## Common commands
 
 ```sh
-lightning_trainer stage=finetune last_ckpt=path/to/last.ckpt
-lightning_export stage=finetune last_ckpt=path/to/finetuned.ckpt
+lightning_trainer trainer.max_epochs=5 optimizer.lr=0.01                 # change any setting
+lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true \
+    trainer.max_epochs=10                                                # resume, up to epoch 10 in total
+lightning_trainer stage=finetune last_ckpt=path/to/last.ckpt             # fine-tune in a stage
+lightning_export last_ckpt=path/to/last.ckpt export.dir=deploy           # export
 ```
 
-This is a new run that starts at epoch 0, so `max_epochs` is the number of epochs of the stage.
-
-Dictionaries are merged, lists are replaced, and `null` removes an entry. To go from one
-optimizer to several, a stage therefore sets `optimizer`, `pipeline` and `loss` to `null` and
-adds `optimizers`, see [adversarial.yaml](tests/project/configs/stage/adversarial.yaml).
-
-When a stage changes a `_target_`, for example to another optimizer, the arguments of the old
-one are dropped. Set the ones to keep again.
-
-### Data
-
-Each sample has to be a dictionary, and its keys are the names used in the rest of the config:
-
-```python
-def __getitem__(self, index):
-    return {"image": self.images[index], "label": self.labels[index]}
-```
-
-For datasets that return tuples, such as those of torchvision, name the values in the config:
-
-```yaml
-data:
-  train: {_target_: my_project.Digits}
-  names: [image, label]
-```
-
-`train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, ray
-datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
-to 255, which needs `pillow`. `transform` is a function applied to each batch. All other
-options go to the loader, such as `batch_size` and `num_workers`.
-
-A sample that fails to load is skipped with a warning, so the batch gets smaller. If a whole
-batch fails, the one next to it is used twice. Training stops when more than 100 samples fail,
-counted separately for training and validation. Change the limit with `skip_errors`, or set it
-to 0 to stop at the first error. This does not work for streaming and ray datasets or a finished
-`DataLoader`, where any error stops the run. Errors in `collate_fn` and `transform` always do.
-
-### Console output
-
-The progress bar shows the loss. Set `print_results: true`, also as `print_results=true` on the
-command line, to print a line with the results of each validation.
-
-### Stopping and resuming
-
-`last.ckpt` is saved after each epoch, on errors and on Ctrl-C (with lightning 2.5.3 or newer).
-Continue with
-
-```sh
-lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true trainer.max_epochs=7
-```
-
-`trainer.max_epochs` is the total, so 7 trains 2 more after a run of 5. Without
-`load_optimizer=true` only the weights are loaded, and training starts again at epoch 0.
-
-If you set your own `ModelCheckpoint` in the callbacks, add `save_on_exception: true` to it.
-
-### Where checkpoints are saved
-
-Set the folder of the whole run, with its checkpoint, metrics and config:
-
-```sh
-lightning_trainer hydra.run.dir=runs/exp1   # saves runs/exp1/last.ckpt
-```
-
-A checkpoint that is already there is kept, and the new one is called `last-v1.ckpt`. The last
-line of the output has the path. To choose where and which checkpoints are saved, replace the
-default one:
-
-```yaml
-trainer:
-  callbacks:
-    - _target_: lightning.pytorch.callbacks.ModelCheckpoint
-      dirpath: checkpoints/exp1   # from the folder where the command runs
-      filename: "{epoch}"
-      save_last: true             # also as last.ckpt
-      save_on_exception: true     # also on errors and Ctrl-C
-```
-
-### Averaged weights
-
-An exponential moving average of the weights often gives better samples from generative models.
-It needs lightning 2.6 or newer:
-
-```yaml
-trainer:
-  callbacks:
-    - {_target_: lightning.pytorch.callbacks.EMAWeightAveraging, decay: 0.999}
-```
-
-Validation, `lightning_export` and fine-tuning then use the averaged weights, and resuming
-continues with the regular ones. With several optimizers, every turn counts as a step of the
-average.
-
-### torch.compile
-
-`compile: true` compiles all modules in training, also as `compile=true` on the command line. Or
-pick some of them, with arguments of `torch.compile`:
-
-```yaml
-compile:
-  generator: {mode: reduce-overhead}
-```
-
-Only calls of the module itself are compiled, not other methods set with `fn`. Small models may not
-get faster, so compare first. Exporting always uses the regular model.
-
-### Your own LightningModule
-
-```yaml
-lightning_module: {_target_: my_project.MyModule}
-```
-
-Inherit from `BaseLightningModule` to add things such as `log_eval`, and keep the rest of the
-config as it is. Arguments of your own go next to `_target_`.
-
-### Reporting from model code
-
-```python
-from lightningtools import reporter
-
-reporter.report("attention_entropy", entropy)
-reporter.report("sample", tag="audio", wav=wav)  # after reporter.register("audio", fn)
-```
-
-It does nothing in deployment. For your own `Trainer` with a plain `LightningModule`, add
-`lightningtools.ReporterCallback()` to its callbacks. Without lightning:
-
-```python
-from lightningtools import WandbWriter, reporter
-
-with reporter.run(WandbWriter(), log_every=50) as run:
-    for step, batch in enumerate(loader):
-        run.set_step(step)
-        loss = model(batch)
-```
-
-## Deployment
-
-Write the inference pipeline of a checkpoint to a folder, using the same config as in
-training. This fails if the exported pipeline gives different results.
-
-```sh
-lightning_export last_ckpt=last.ckpt export.dir=deploy
-```
-
-If it was trained in a stage, add the same one, such as `stage=finetune`.
-
-Run it without the config, the model code or any training library:
+Run an exported model without the config, the model code or any training library:
 
 ```python
 from lightningtools.runtime import load
@@ -365,78 +108,36 @@ pipeline = load("deploy", device="cuda")
 logits = pipeline(image=images)["logits"]
 ```
 
-Set a sampler for models that run in a loop, or write your own as a function or a class, see
-[samplers.py](src/lightningtools/samplers.py). It goes next to `model`, or on a node of
-`inference`:
+## More
 
-```yaml
-sampler:
-  _target_: lightningtools.samplers.autoregressive  # or euler for flow matching
-  max_new_tokens: 128
-  cache: cache  # optional, an output that the network takes back for the next token
-```
+| To | Add | Example |
+| --- | --- | --- |
+| Schedule the learning rate | `scheduler`, with `scheduler_interval` set to `step` or `epoch`, or `scheduler_monitor` for `ReduceLROnPlateau` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
+| Clip gradients | `gradient_clip_val` in `trainer`, which limits their norm | |
+| Chain several modules | names in `model`, and `pipeline` | [chain.yaml](tests/project/configs/chain.yaml) |
+| Train diffusion or flow matching | `inference` with a sampler | [flow.yaml](tests/project/configs/flow.yaml) |
+| Generate tokens | `sampler` | [ar.yaml](tests/project/configs/ar.yaml) |
+| Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](tests/project/configs/gan.yaml) |
+| Train in stages | a file in `configs/stage` | [adversarial.yaml](tests/project/configs/stage/adversarial.yaml) |
 
-Export options in the config:
+| Page | What it covers |
+| --- | --- |
+| [Config](docs/config.md) | Pipelines, several optimizers, stages, and passing functions |
+| [Data](docs/data.md) | Kinds of datasets, naming values, transforms, and samples that fail to load |
+| [Training](docs/training.md) | Console output, resuming, checkpoint paths, averaged weights, `torch.compile` |
+| [Deployment](docs/deployment.md) | Exporting, samplers, and averaging checkpoints |
+| [Extending](docs/extending.md) | Your own `LightningModule`, and logging from model code |
 
-```yaml
-export:
-  dir: deploy
-  # inputs to trace with, at least 2 samples. Defaults to the first validation batch
-  example:
-    prompt: {_target_: torch.randint, high: 100, size: [2, 5]}
-  # dimensions that can change size, defaults to only the first one
-  dynamic:
-    tokens: [0, 1]
-  # nodes that torch.export cannot handle. Saves weights, and needs the model code to run
-  fallback: [decoder]
-```
-
-### Averaging checkpoints
-
-Export can average the weights of several checkpoints, so that you can compare averages without
-training again. Keep the checkpoints in training:
-
-```yaml
-trainer:
-  callbacks:
-    - _target_: lightning.pytorch.callbacks.ModelCheckpoint
-      filename: "{epoch}"
-      save_top_k: -1  # all of them
-      save_last: true
-      save_on_exception: true
-```
-
-Then pick the ones to average, with a pattern or a list:
+## Development
 
 ```sh
-lightning_export 'export.checkpoints=run/epoch=*.ckpt'                   # equal parts
-lightning_export 'export.checkpoints=run/epoch=*.ckpt' export.decay=0.5  # later ones count more
-lightning_export 'export.checkpoints=[run/epoch=7.ckpt,run/epoch=9.ckpt]'
-lightning_export last_ckpt=run/epoch=7.ckpt                              # only this one
+make install-dev                    # environment and pre-commit hooks
+uv run pytest                       # tests
+uv run pre-commit run --all-files   # linting, formatting and type checking
 ```
 
-With `decay`, each checkpoint in order of training steps keeps that part of the average before
-it. For checkpoints of a run with `EMAWeightAveraging`, `export.regular_weights=true` takes the
-weights before averaging in training. Statistics of batch norm are averaged too, which is not
-exact.
-
-## Setup
-
-`make install-dev`
-
-## Linting and formatting
-
-`uv run pre-commit run --all-files`
-
-## Type checking
-
-`uv run ty check`
-
-## Testing
-
-`uv run pytest`
-
 ## TODO
+
 - [ ] Grouped batching based on data length.
 - [ ] Think of a shorter name
 - [ ] Enable multi-gpu processing
