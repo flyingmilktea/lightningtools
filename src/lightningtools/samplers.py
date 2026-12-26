@@ -6,18 +6,23 @@ arguments and returns a dict, same as methods in a pipeline. It ignores argument
 not use. Samplers return a dict, or a single value that will be named `sample`.
 """
 
+from collections.abc import Callable
+from typing import Any
+
 import torch
+
+Network = Callable[..., dict[str, Any]]
 
 
 def euler(
-    network,
-    noise,
-    steps=25,
-    state="x",
-    time="t",
-    velocity="velocity",
-    **conditions,
-):
+    network: Network,
+    noise: torch.Tensor,
+    steps: int = 25,
+    state: str = "x",
+    time: str = "t",
+    velocity: str = "velocity",
+    **conditions: Any,
+) -> torch.Tensor:
     """Integrate a flow matching model from noise at t=0 to data at t=1.
 
     state, time and velocity are the names used by the network.
@@ -30,16 +35,16 @@ def euler(
 
 
 def autoregressive(
-    network,
-    prompt,
-    max_new_tokens=128,
-    eos=None,
-    temperature=0,
-    tokens="tokens",
-    logits="logits",
-    cache=None,
-    **conditions,
-):
+    network: Network,
+    prompt: torch.Tensor,
+    max_new_tokens: int = 128,
+    eos: int | None = None,
+    temperature: float = 0,
+    tokens: str = "tokens",
+    logits: str = "logits",
+    cache: str | None = None,
+    **conditions: Any,
+) -> torch.Tensor:
     """Extend prompt one token at a time, greedily when temperature is 0.
 
     Sequences that are finished are filled with eos. tokens and logits are the names used

@@ -1,6 +1,7 @@
 """Data module for Hugging Face, PyTorch and Ray datasets."""
 
 import sys
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
 import lightning as L
@@ -15,11 +16,15 @@ SHUFFLE_BUFFER = 10000
 class Collate:
     """Collates samples, then applies transform to the batch. Runs in the workers."""
 
-    def __init__(self, collate_fn=None, transform=None):
+    def __init__(
+        self,
+        collate_fn: Callable[[list[Any]], Any] | None = None,
+        transform: Callable[[Any], Any] | None = None,
+    ):
         self.collate_fn = collate_fn or default_collate
         self.transform = transform
 
-    def __call__(self, samples):
+    def __call__(self, samples: list[Any]) -> Any:
         batch = self.collate_fn(samples)
         return batch if self.transform is None else self.transform(batch)
 
@@ -27,11 +32,11 @@ class Collate:
 class TransformedLoader:
     """Applies transform to each batch of an iterable that cannot do so itself."""
 
-    def __init__(self, loader, transform):
+    def __init__(self, loader: Iterable[Any], transform: Callable[[Any], Any]):
         self.loader = loader
         self.transform = transform
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[Any]:
         return map(self.transform, self.loader)
 
 
@@ -51,7 +56,7 @@ class StreamingLoader(DataLoader):
         return super().__iter__()
 
 
-def is_huggingface(dataset, *names):
+def is_huggingface(dataset: Any, *names: str) -> bool:
     # it can only be one if the library has been imported already
     module = sys.modules.get("datasets")
     return module is not None and isinstance(
@@ -60,15 +65,15 @@ def is_huggingface(dataset, *names):
 
 
 def make_loader(
-    dataset,
+    dataset: Any,
     *,
-    train=False,
-    transform=None,
-    epoch=0,
-    rank=0,
-    world_size=1,
+    train: bool = False,
+    transform: Callable[[Any], Any] | None = None,
+    epoch: int = 0,
+    rank: int = 0,
+    world_size: int = 1,
     **options: Any,
-):
+) -> Iterable[Any]:
     """Turn any supported dataset into something that can be iterated for batches.
 
     options are arguments of DataLoader, or of iter_torch_batches for ray datasets.
@@ -128,14 +133,14 @@ class DataModule(L.LightningDataModule):
 
     def __init__(
         self,
-        train_dataloader=None,
-        val_dataloader=None,
-        train_dataset=None,
-        val_dataset=None,
+        train_dataloader: Mapping[str, Any] | None = None,
+        val_dataloader: Mapping[str, Any] | None = None,
+        train_dataset: Any = None,
+        val_dataset: Any = None,
         *,
-        train=None,
-        val=None,
-        transform=None,
+        train: Any = None,
+        val: Any = None,
+        transform: Callable[[Any], Any] | None = None,
         **options: Any,
     ):
         super().__init__()
@@ -164,13 +169,15 @@ class DataModule(L.LightningDataModule):
                 "or set it to null if the order is fine."
             )
 
-    def set_phase(self, stageindex):
+    def set_phase(self, stageindex: int) -> None:
         if stageindex >= len(self.train_datasets):
             logger.warning(f"no dataset for phase {stageindex}, keeping current one")
             return
         self.train_dataset = self.train_datasets[stageindex]
 
-    def make_loader(self, dataset, options, train):
+    def make_loader(
+        self, dataset: Any, options: Mapping[str, Any], train: bool
+    ) -> Iterable[Any]:
         trainer = self.trainer
         progress = {}
         if trainer is not None:

@@ -248,7 +248,7 @@ def test_example_from_config():
         "{prompt: {_target_: torch.randint, high: 100, size: [2, 5]}}"
     )
 
-    example = get_example(None, OmegaConf.create({"example": cfg}))
+    example = get_example(OmegaConf.create(), OmegaConf.create({"example": cfg}))
 
     assert example["prompt"].shape == (2, 5)
     assert example["prompt"].dtype == torch.int64

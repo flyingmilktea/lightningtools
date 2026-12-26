@@ -3,6 +3,7 @@
 import json
 import shutil
 import tempfile
+from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from omegaconf import DictConfig, OmegaConf
 from torch.utils._pytree import tree_map
 
 from lightningtools._notes import add_note
+from lightningtools.binding import BoundCall
 from lightningtools.cli import build_data, hydra_entry_point
 from lightningtools.config import MODEL_NAME
 from lightningtools.runtime import (
@@ -22,29 +24,32 @@ from lightningtools.runtime import (
     call_sampler,
     load,
 )
-from lightningtools.trainer import load_pretrained_module
+from lightningtools.trainer import BaseLightningModule, load_pretrained_module
+
+Modules = Mapping[str, torch.nn.Module]
+Values = dict[str, Any]
 
 
 class Step(torch.nn.Module):
     """One pipeline item as a module, holding only the given submodules."""
 
-    def __init__(self, call, modules):
+    def __init__(self, call: BoundCall, modules: Modules):
         super().__init__()
         self.call = call
-        self.weights = torch.nn.ModuleDict(modules)
+        self.weights = torch.nn.ModuleDict(dict(modules))
 
-    def forward(self, inputs):
+    def forward(self, inputs: Values) -> Values:
         return self.call(**inputs)
 
 
-def import_path(fn, what):
+def import_path(fn: Any, what: str) -> str:
     name = getattr(fn, "__qualname__", "<")
     if "<" in name or "." in name or fn.__module__ == "__main__":
         raise ValueError(f"{what} has to be a function in an importable module.")
     return f"{fn.__module__}.{name}"
 
 
-def describe_sampler(sampler):
+def describe_sampler(sampler: Any) -> dict[str, Any] | None:
     if sampler is None:
         return None
     fn, args, kwargs = sampler, (), {}
@@ -59,11 +64,13 @@ def describe_sampler(sampler):
     return {"target": import_path(fn, f"sampler {sampler}"), "kwargs": kwargs}
 
 
-def record_step(call, sampler, values):
+def record_step(
+    call: BoundCall, sampler: Callable[..., Any] | None, values: Values
+) -> tuple[Values, list[Values]]:
     """Run a step. Also returns the inputs of the first call of its network, for each set
     of names it is called with. A cache for example is only passed from the second call on.
     """
-    recorded = {}
+    recorded: dict[frozenset[str], Values] = {}
 
     def network(**kwargs):
         inputs = {k: v for k, v in call.select(kwargs).items() if v is not None}
@@ -77,7 +84,7 @@ def record_step(call, sampler, values):
     return outputs, list(recorded.values())
 
 
-def dynamic_shapes(name, value, dims, is_first):
+def dynamic_shapes(name: str, value: Any, dims: Iterable[int], is_first: bool) -> Any:
     def shape(tensor):
         if not isinstance(tensor, torch.Tensor):
             raise TypeError(f"{name} has to be a tensor to export, not {type(tensor)}.")
@@ -92,7 +99,13 @@ def dynamic_shapes(name, value, dims, is_first):
     return tree_map(shape, value)
 
 
-def trace_step(call, modules, inputs, dynamic, is_first=True):
+def trace_step(
+    call: BoundCall,
+    modules: Modules,
+    inputs: Values,
+    dynamic: Mapping[str, Iterable[int]],
+    is_first: bool = True,
+) -> torch.export.ExportedProgram:
     shapes: Any = {
         k: dynamic_shapes(k, v, dynamic.get(k, [0]), is_first)
         for k, v in inputs.items()
@@ -119,7 +132,15 @@ def trace_step(call, modules, inputs, dynamic, is_first=True):
     return trace({k: v for k, v in modules.items() if k in used})
 
 
-def export_graphs(name, call, modules, variants, dynamic, path, prefix):
+def export_graphs(
+    name: str,
+    call: BoundCall,
+    modules: Modules,
+    variants: Iterable[Values],
+    dynamic: Mapping[str, Iterable[int]],
+    path: Path,
+    prefix: str,
+) -> dict[str, Any]:
     programs = []
     for i, inputs in enumerate(variants):
         try:
@@ -139,8 +160,10 @@ def export_graphs(name, call, modules, variants, dynamic, path, prefix):
     return {"programs": programs, "accepts": accepts}
 
 
-def export_weights(name, call, configs, path, prefix):
-    fn = call.fn
+def export_weights(
+    name: str, call: BoundCall, configs: Mapping[str, Any], path: Path, prefix: str
+) -> dict[str, Any]:
+    fn: Any = call.fn
     if isinstance(fn, partial) and isinstance(fn.args[0], torch.nn.Module):
         module, method = fn.args[0], import_path(fn.func, name)
     else:
@@ -163,7 +186,7 @@ def export_weights(name, call, configs, path, prefix):
     }
 
 
-def assert_same_outputs(expected, actual):
+def assert_same_outputs(expected: Values, actual: Values) -> None:
     torch.testing.assert_close(
         actual,
         expected,
@@ -174,7 +197,14 @@ def assert_same_outputs(expected, actual):
 
 
 @torch.no_grad()
-def export_pipeline(module, example, path, dynamic=None, fallback=(), configs=None):
+def export_pipeline(
+    module: BaseLightningModule,
+    example: Values,
+    path: str | Path,
+    dynamic: Mapping[str, Iterable[int]] | None = None,
+    fallback: Iterable[str] = (),
+    configs: Mapping[str, Any] | None = None,
+) -> None:
     """Write the inference pipeline of module to a new folder.
 
     example has one value for each input of the pipeline, with at least 2 samples.
@@ -197,7 +227,7 @@ def export_pipeline(module, example, path, dynamic=None, fallback=(), configs=No
             f"{sorted(unknown)} in fallback are not one of {[x.name for x in used]}."
         )
     steps = []
-    outputs = {}
+    outputs: Values = {}
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp, torch.random.fork_rng():
         tmp = Path(tmp)
@@ -227,7 +257,7 @@ def export_pipeline(module, example, path, dynamic=None, fallback=(), configs=No
     logger.info(f"exported {[step['name'] for step in steps]} to {path}")
 
 
-def get_model_configs(cfg) -> dict[str, Any]:
+def get_model_configs(cfg: DictConfig) -> dict[str, Any]:
     model = (cfg.get("lightning_module") or {}).get("model") or cfg.get("model")
     if "_target_" in model:
         model = {MODEL_NAME: model}
@@ -238,11 +268,11 @@ def get_model_configs(cfg) -> dict[str, Any]:
     }
 
 
-def get_example(cfg, export_cfg):
+def get_example(cfg: DictConfig, export_cfg: DictConfig) -> Values:
     if export_cfg.get("example") is not None:
         # torch functions do not accept the list type of omegaconf
         return instantiate(export_cfg.example, _convert_="all")
-    datamodule = build_data(cfg)
+    datamodule: Any = build_data(cfg)
     batch = next(iter(datamodule.val_dataloader()))
     return {
         k: v[:2].cpu() if isinstance(v, torch.Tensor) else v for k, v in batch.items()
@@ -254,11 +284,14 @@ def main(cfg: DictConfig):
     if cfg.get("last_ckpt") is None:
         raise ValueError("set last_ckpt to the checkpoint to export.")
     export_cfg = cfg.get("export") or OmegaConf.create()
+    dynamic: Any = OmegaConf.to_container(
+        export_cfg.get("dynamic") or OmegaConf.create()
+    )
     export_pipeline(
         load_pretrained_module(cfg, strict=True),
         get_example(cfg, export_cfg),
         export_cfg.get("dir", "export"),
-        OmegaConf.to_container(export_cfg.get("dynamic") or OmegaConf.create()),
+        dynamic,
         export_cfg.get("fallback") or (),
         get_model_configs(cfg),
     )

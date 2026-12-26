@@ -5,8 +5,10 @@ models that were exported as weights.
 import importlib
 import inspect
 import json
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import torch
 
@@ -16,7 +18,11 @@ MANIFEST = "manifest.json"
 FORMAT_VERSION = 2
 
 
-def call_sampler(sampler, network, values):
+def call_sampler(
+    sampler: Callable[..., Any],
+    network: Callable[..., dict[str, Any]],
+    values: Mapping[str, Any],
+) -> dict[str, Any]:
     parameters = inspect.signature(sampler).parameters
     if all(p.kind is not p.VAR_KEYWORD for p in parameters.values()):
         # the first one is the network
@@ -26,12 +32,12 @@ def call_sampler(sampler, network, values):
     return result if isinstance(result, dict) else {"sample": result}
 
 
-def load_object(path):
+def load_object(path: str) -> Any:
     module, _, name = path.rpartition(".")
     return getattr(importlib.import_module(module), name)
 
 
-def build(config):
+def build(config: Any) -> Any:
     """Create the object of a hydra config, without hydra."""
     if isinstance(config, list):
         return [build(value) for value in config]
@@ -51,11 +57,16 @@ def build(config):
 class ExportedNetwork:
     """One graph for each set of inputs that the network is called with."""
 
-    def __init__(self, path, step, device):
+    def __init__(
+        self,
+        path: str | Path,
+        step: Mapping[str, Any],
+        device: str | torch.device | None,
+    ):
         self.step = step
-        self.graphs = []
+        self.graphs: list[tuple[list[str], Callable[..., Any]]] = []
         for item in step["programs"]:
-            program = torch.export.load(Path(path) / item["file"])
+            program: Any = torch.export.load(Path(path) / item["file"])
             if device is not None:
                 # does not exist in versions of torch that can still be used to train
                 from torch.export.passes import move_to_device_pass
@@ -63,7 +74,7 @@ class ExportedNetwork:
                 program = move_to_device_pass(program, device)
             # guards of torch 2.16 crash when several graphs run in turns. Sizes that
             # are not dynamic are checked separately, also without guards
-            options = {}
+            options: dict[str, Any] = {}
             if "check_guards" in inspect.signature(program.module).parameters:
                 options["check_guards"] = len(step["programs"]) == 1
             graph = program.module(**options)
@@ -71,7 +82,7 @@ class ExportedNetwork:
         # the one that uses the most inputs is preferred
         self.graphs.sort(key=lambda item: len(item[0]), reverse=True)
 
-    def __call__(self, /, **values):
+    def __call__(self, /, **values: Any) -> dict[str, Any]:
         values = {k: v for k, v in values.items() if v is not None}
         for inputs, graph in self.graphs:
             if set(inputs) <= set(values):
@@ -92,7 +103,9 @@ class ExportedNetwork:
         return graph({name: values[name] for name in inputs})
 
 
-def load_weights(path, step, device):
+def load_weights(
+    path: str | Path, step: Mapping[str, Any], device: str | torch.device | None
+) -> BoundCall:
     """A step that was not exported as a graph, needs its original code."""
     if step["target"] is not None:
         return BoundCall(step["name"], load_object(step["target"]), **step["wiring"])
@@ -112,16 +125,21 @@ def load_weights(path, step, device):
 class InferencePipeline:
     """Runs exported steps in order. Each step sees the inputs and all previous outputs."""
 
-    def __init__(self, path, manifest, device=None):
-        self.steps = []
+    def __init__(
+        self,
+        path: str | Path,
+        manifest: Mapping[str, Any],
+        device: str | torch.device | None = None,
+    ):
+        self.steps: list[tuple[Callable[..., Any], Callable[..., Any] | None]] = []
         for step in manifest["steps"]:
             load_network = ExportedNetwork if "programs" in step else load_weights
             network = load_network(path, step, device)
             self.steps.append((network, load_sampler(step["sampler"])))
 
     @torch.no_grad()
-    def __call__(self, /, **inputs):
-        outputs = {}
+    def __call__(self, /, **inputs: Any) -> dict[str, Any]:
+        outputs: dict[str, Any] = {}
         for network, sampler in self.steps:
             values = inputs | outputs
             if sampler is None:
@@ -131,13 +149,15 @@ class InferencePipeline:
         return outputs
 
 
-def load_sampler(config):
+def load_sampler(config: Mapping[str, Any] | None) -> Callable[..., Any] | None:
     if config is None:
         return None
     return partial(load_object(config["target"]), **config["kwargs"])
 
 
-def load(path, device=None):
+def load(
+    path: str | Path, device: str | torch.device | None = None
+) -> InferencePipeline:
     """Load a folder written by lightningtools.export.
 
     Imports the samplers and models named in it, so only load folders you trust.

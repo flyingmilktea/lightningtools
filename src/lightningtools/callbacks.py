@@ -1,5 +1,6 @@
 import csv
 from collections import defaultdict
+from collections.abc import Iterable
 from itertools import accumulate
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from lightningtools.utils import rgetattr, rsetattr
 
 
 class WarmerScheduler(Callback):
-    def __init__(self, attribute, warmup_steps, start_step=0):
+    def __init__(self, attribute: str, warmup_steps: int, start_step: int = 0):
         super().__init__()
         self.attribute = attribute
         self.start_step = start_step
@@ -22,7 +23,7 @@ class WarmerScheduler(Callback):
         setattr(pl_module, self.attribute, new_val)
         pl_module.log(f"warmer/{self.attribute}", new_val, on_step=True)
 
-    def get_value(self, global_step):
+    def get_value(self, global_step: int) -> float:
         val = (global_step - self.start_step) / self.warmup_steps
         return min(max(val, 0), 1)
 
@@ -32,15 +33,15 @@ class DynamicWarmerScheduler(Callback):
 
     def __init__(
         self,
-        attribute,
-        monitor,
-        increase_rate,
-        decay_rate,
-        threshold,
-        init_value,
-        start_step=0,
-        max_value=None,
-        mode="increase_when_above",
+        attribute: str,
+        monitor: str,
+        increase_rate: float,
+        decay_rate: float,
+        threshold: float,
+        init_value: float,
+        start_step: int = 0,
+        max_value: float | None = None,
+        mode: str = "increase_when_above",
     ):
         super().__init__()
         self.attribute = attribute
@@ -109,7 +110,7 @@ class DynamicWarmerScheduler(Callback):
 
 
 class SwitchDataLoaderScheduler(Callback):
-    def __init__(self, max_epoch_each_stage):
+    def __init__(self, max_epoch_each_stage: Iterable[int]):
         super().__init__()
         self.max_epoch_each_stage = list(
             accumulate(max_epoch_each_stage)
@@ -125,12 +126,12 @@ class SwitchDataLoaderScheduler(Callback):
 class OutlierDetector(Callback):
     def __init__(
         self,
-        dirpath,
-        log_key,
-        start_log=10000,
-        stats_momentum=0.992,
-        score_momentum=0.5,
-        sd_threshold=4,
+        dirpath: str | Path,
+        log_key: str,
+        start_log: int = 10000,
+        stats_momentum: float = 0.992,
+        score_momentum: float = 0.5,
+        sd_threshold: float = 4,
     ):
         super().__init__()
         self.loss_mean_logs = defaultdict(lambda: 0)
