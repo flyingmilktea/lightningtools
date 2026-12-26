@@ -15,13 +15,12 @@ from omegaconf import OmegaConf
 
 from lightningtools.cli import adapt_override, build_data, check_config
 from lightningtools.export import export_pipeline
+from lightningtools.loading import build_module, load_pretrained_module
 from lightningtools.runtime import load
 from lightningtools.stages import drop_arguments
 from lightningtools.trainer import (
     BaseLightningModule,
-    build_module,
     first_sample,
-    load_pretrained_module,
 )
 
 PROJECT = Path(__file__).parent / "project"

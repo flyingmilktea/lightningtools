@@ -10,7 +10,7 @@ from omegaconf import OmegaConf
 
 from lightningtools.cli import register_resolvers
 from lightningtools.config import OptimizerConfig
-from lightningtools.trainer import BaseLightningModule, load_pretrained_module
+from lightningtools.trainer import BaseLightningModule
 
 
 @pytest.mark.parametrize("names", [("g",), ("g", "d")])
@@ -43,57 +43,6 @@ def test_resume_from_checkpoint(fit, tmp_path):
     resumed = fit(ToyModule(), ckpt_path=tmp_path / "last.ckpt", max_epochs=2)
 
     assert resumed.global_step == 40
-
-
-def test_load_pretrained_module_without_optimizer(fit, tmp_path):
-    trained: Any = ToyModule()
-    fit(trained).save_checkpoint(tmp_path / "last.ckpt")
-    cfg = OmegaConf.create(
-        {
-            "last_ckpt": str(tmp_path / "last.ckpt"),
-            "load_optimizer": False,
-            "lightning_module": {
-                "_target_": "conftest.ToyModule",
-                "names": ["g"],
-                "train_stage": "finetune",
-                "activation": {"_target_": "torch.nn.Tanh"},
-            },
-        }
-    )
-
-    module: Any = load_pretrained_module(cfg)
-
-    assert isinstance(module.activation, torch.nn.Tanh)
-    assert torch.equal(module.g.weight, trained.g.weight)
-    assert fit(module).global_step == 20
-
-
-def make_pretrained_cfg(path, name):
-    return OmegaConf.create(
-        {
-            "last_ckpt": str(path),
-            "lightning_module": {"_target_": "conftest.ToyModule", "names": name},
-        }
-    )
-
-
-def test_unmatched_weights_are_reported(fit, tmp_path):
-    fit(ToyModule(("g",))).save_checkpoint(tmp_path / "last.ckpt")
-    messages = []
-    handler = logger.add(messages.append, format="{message}")
-
-    load_pretrained_module(make_pretrained_cfg(tmp_path / "last.ckpt", ["g", "d"]))
-    logger.remove(handler)
-
-    assert "loaded 2 of 4 weights" in messages[0]
-    assert "not in the checkpoint: ['d.bias', 'd.weight']" in messages[1]
-
-
-def test_loading_no_weights_at_all_fails(fit, tmp_path):
-    fit(ToyModule(("g",))).save_checkpoint(tmp_path / "last.ckpt")
-
-    with pytest.raises(ValueError, match="none of the 2 weights"):
-        load_pretrained_module(make_pretrained_cfg(tmp_path / "last.ckpt", ["other"]))
 
 
 def test_loss_without_gradient_skips_optimizer(fit):
@@ -183,7 +132,6 @@ def test_optimizer_order_is_required_for_multiple_pipelines():
 
 
 def test_loss_named_like_the_total_gives_a_warning(fit):
-    from loguru import logger
 
     module: Any = ToyModule()
     module.losses["g"] = lambda **kwargs: {

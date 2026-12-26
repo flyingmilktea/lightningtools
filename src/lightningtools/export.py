@@ -18,13 +18,14 @@ from lightningtools._notes import add_note
 from lightningtools.binding import BoundCall
 from lightningtools.cli import build_data, hydra_entry_point
 from lightningtools.config import MODEL_NAME
+from lightningtools.loading import load_pretrained_module
 from lightningtools.runtime import (
     FORMAT_VERSION,
     MANIFEST,
     call_sampler,
     load,
 )
-from lightningtools.trainer import BaseLightningModule, load_pretrained_module
+from lightningtools.trainer import BaseLightningModule
 
 Modules = Mapping[str, torch.nn.Module]
 Values = dict[str, Any]

@@ -1,7 +1,6 @@
 import lightningtools._train_extra  # noqa: F401
 
 # isort: split
-import inspect
 import traceback
 import warnings
 from collections.abc import Callable, Iterable, Mapping
@@ -10,10 +9,8 @@ from typing import Any
 import lightning as L
 import munch
 import torch
-from hydra.utils import get_class, instantiate
 from lightning.pytorch.callbacks import RichModelSummary
 from loguru import logger
-from omegaconf import DictConfig, OmegaConf
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
@@ -23,7 +20,6 @@ from lightningtools.config import (
     make_plan,
     make_plan_from_full_form,
 )
-from lightningtools.lr_schedulers import ignore_pickled_optimizers
 from lightningtools.pipeline import (
     INFERENCE,
     TOTAL,
@@ -35,7 +31,6 @@ from lightningtools.pipeline import (
 from lightningtools.progress import ConsoleResults
 from lightningtools.utils import detach_any
 
-TARGET = "lightningtools.trainer.BaseLightningModule"
 DEFAULT_MONITOR = "valid/loss"
 
 
@@ -452,65 +447,13 @@ def mean(value):
     return value.float().mean() if torch.is_tensor(value) else value
 
 
-# arguments of BaseLightningModule that can be set at the top level of the config
-MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters) - {
-    "lossfuncs",
-    "optimizer_order",
-    "train_stage",
-}
+def __getattr__(name):
+    # former place of these, imported on use since loading.py needs this module
+    if name in ("build_module", "load_pretrained_module"):
+        from lightningtools import loading
 
-
-def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
-    """The class to train and its arguments. They are either all in lightning_module, or
-    at the top level, where lightning_module can add a subclass and its other arguments.
-    """
-    config = dict(cfg.get("lightning_module") or {})
-    module_cls = get_class(config.pop("_target_", TARGET))
-    convert: dict[str, Any] = {}
-    if "model" not in config:
-        config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
-        # plain lists and dicts, which is what most functions and modules expect
-        convert = {"_convert_": "all"}
-    return module_cls, {
-        k: instantiate(v, **convert) if OmegaConf.is_config(v) else v
-        for k, v in config.items()
-    }
-
-
-def build_module(cfg: DictConfig) -> BaseLightningModule:
-    module_cls, params = split_module_config(cfg)
-    return module_cls(**params)
-
-
-def load_pretrained_module(
-    cfg: DictConfig, strict: bool = False
-) -> BaseLightningModule:
-    """Build the module from config with weights, but no optimizer state, from last_ckpt.
-
-    Without strict, weights that are missing on either side are only logged. Fails if none
-    match, since that means training would start from scratch.
-    """
-    module_cls, params = split_module_config(cfg)
-    with ignore_pickled_optimizers(cfg.last_ckpt):
-        module = module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=strict)
-    if not strict:
-        report_loaded_weights(cfg.last_ckpt, module)
-    return module
-
-
-def report_loaded_weights(path, module):
-    saved, expected = module.loaded_names, set(module.state_dict())
-    matching = saved & expected
-    if expected and not matching:
-        raise ValueError(
-            f"none of the {len(expected)} weights of the model are in {path}, "
-            f"which has {sorted(saved)[:5]}..."
-        )
-    logger.info(f"loaded {len(matching)} of {len(expected)} weights from {path}")
-    if expected - saved:
-        logger.warning(f"not in the checkpoint: {sorted(expected - saved)}")
-    if saved - expected:
-        logger.warning(f"in the checkpoint but not used: {sorted(saved - expected)}")
+        return getattr(loading, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def main():

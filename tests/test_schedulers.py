@@ -1,4 +1,3 @@
-import pickle
 from typing import Any
 
 import pytest
@@ -6,7 +5,7 @@ import torch
 from conftest import ToyModule
 
 from lightningtools.callbacks import DynamicWarmerScheduler
-from lightningtools.lr_schedulers import NoamLR, ignore_pickled_optimizers
+from lightningtools.lr_schedulers import NoamLR
 
 
 def test_step_schedulers_follow_their_optimizer(fit):
@@ -142,50 +141,3 @@ def test_former_import_paths_still_work():
 
     assert scheduler.DynamicWarmerScheduler is DynamicWarmerScheduler
     assert utils.NoamLR is NoamLR
-
-
-@pytest.mark.skipif(
-    not hasattr(torch.serialization, "get_unsafe_globals_in_checkpoint"),
-    reason="older versions of torch load any object by default",
-)
-@pytest.mark.parametrize("optimizer_cls", [torch.optim.AdamW, torch.optim.SGD])
-def test_resume_from_checkpoint_with_pickled_optimizer(
-    fit, tmp_path, monkeypatch, optimizer_cls
-):
-    class Module(ToyModule):
-        def configure_optimizers(self):
-            optimizer = optimizer_cls(self.parameters(), lr=0.01)
-            scheduler = {"scheduler": NoamLR(optimizer, 5), "interval": "step"}
-            return [optimizer], [scheduler]
-
-    path = tmp_path / "old.ckpt"
-    with monkeypatch.context() as patch:
-        # as it was before 0ed8fe3
-        patch.setattr(NoamLR, "state_dict", lambda self: dict(self.__dict__))
-        fit(Module()).save_checkpoint(path)
-    with pytest.raises(pickle.UnpicklingError):
-        torch.load(path)
-
-    with ignore_pickled_optimizers(path):
-        trainer = fit(Module(), ckpt_path=path, max_epochs=2)
-
-    scheduler: Any = trainer.lr_scheduler_configs[0].scheduler
-    assert scheduler.last_epoch == 40
-    assert scheduler.optimizer is trainer.optimizers[0]
-    trainer.save_checkpoint(tmp_path / "new.ckpt")
-    torch.load(tmp_path / "new.ckpt")
-
-
-class Unknown:
-    pass
-
-
-def test_other_objects_in_checkpoints_are_still_refused(tmp_path):
-    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.ones(1))], lr=0.1)
-    torch.save([optimizer, Unknown()], tmp_path / "x.ckpt")
-
-    with (
-        ignore_pickled_optimizers(tmp_path / "x.ckpt"),
-        pytest.raises(pickle.UnpicklingError, match="Unknown"),
-    ):
-        torch.load(tmp_path / "x.ckpt", weights_only=True)

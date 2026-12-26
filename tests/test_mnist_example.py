@@ -5,7 +5,7 @@ import torch
 from hydra.utils import get_object
 from omegaconf import OmegaConf
 
-from lightningtools.trainer import build_module
+from lightningtools.loading import build_module
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "mnist"
 
