@@ -71,9 +71,51 @@ loss:
 | Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](tests/project/configs/gan.yaml) |
 | Train in stages | a file in `configs/stage` | [adversarial.yaml](tests/project/configs/stage/adversarial.yaml) |
 
-Each entry of a pipeline is a node. Nodes also take `freeze`, `start_step`, `cond` and `overwrite`, and losses take
-`scale` and `start_step`. With `optimizers`, `repeat: 5` gives one of them 5 turns in a row,
-and `same_batch: true` at the top level runs all of them on every batch.
+To log the learning rate, add
+`{_target_: lightning.pytorch.callbacks.LearningRateMonitor}` to `callbacks` of the trainer.
+
+Each run writes to a new folder, `outputs/<date>/<time>`: metrics in `metrics.csv`, the
+checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `valid/`, or
+with `train_` and the name of the optimizer, which is `main` if there is only one.
+
+### Pipelines
+
+A pipeline is a list of nodes, which run in order. Each node calls a module or a function, and
+can use the values of the batch and of all nodes before it:
+
+```yaml
+pipeline:
+  - {fn: my_project.add_noise, train_only: true}   # def add_noise(image): return {"image": ...}
+  - {module: encoder, inputs: {x: image}, output: latent}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+```
+
+| Option of a node | |
+| --- | --- |
+| `module` | Name of a module in `model` |
+| `fn` | Path of a function to call. With `module`, name of its method instead of `forward` |
+| `inputs` | `{argument: name of the value}`, for those with different names |
+| `output` | Name of the result. Not needed if it returns a dictionary |
+| `train_only` | Skip it in validation, inference and export, such as augmentation. Return it under the name of its input, so that the next nodes also work without it |
+| `freeze` | Run it without gradients |
+| `start_step` | Skip it before this training step |
+| `cond` | Skip it if false |
+| `sampler` | Function that calls the module in a loop, see [Deployment](#deployment) |
+| `overwrite` | Do not warn when it replaces a value that it does not take as input |
+
+Losses also take `scale` and `start_step`.
+
+`inference` is a list of nodes too. It is what gets exported, and defaults to `pipeline`. It has
+to be set if there are several optimizers, since each of them has a pipeline of its own.
+
+| Option of each entry in `optimizers` | |
+| --- | --- |
+| `params` | Names of the modules in `model` that it trains |
+| `optimizer`, `scheduler`, `pipeline`, `loss` | Same as at the top level with one optimizer |
+| `repeat` | Number of turns in a row, 1 by default |
+
+Optimizers take turns, one batch each. `same_batch: true` at the top level runs all of them on
+every batch.
 
 To use a module of another library in your own way, set `fn` to the path of a function. It
 gets the module as its first argument, and the weights keep their names:
@@ -87,18 +129,50 @@ pipeline:
 
 ### Stages
 
-A stage only has what is different from the main config. Dictionaries are merged, lists are
-replaced, and `null` removes an entry. Add `- stage: null` to the end of `defaults` in the
-main config, then select one with
+Use a stage to train in several runs with different settings, such as pretraining and then
+fine-tuning. It is a file in `configs/stage` with only what is different from the main config:
+
+```yaml
+# configs/stage/finetune.yaml
+# @package _global_
+optimizer: {lr: 1e-5}
+```
+
+The line with `@package` is needed. It tells hydra to apply the file to the whole config,
+instead of to a key named `stage`. The main config has to list stages at its top:
+
+```yaml
+# configs/config.yaml
+defaults:
+  - _self_        # this file
+  - stage: null   # then a stage on top of it, none by default
+```
+
+Then select one, and start from the weights of the run before it:
 
 ```sh
-lightning_trainer stage=finetune last_ckpt=pretrain.ckpt
+lightning_trainer stage=finetune last_ckpt=path/to/last.ckpt
+lightning_export stage=finetune last_ckpt=path/to/finetuned.ckpt
 ```
+
+Dictionaries are merged, lists are replaced, and `null` removes an entry. To go from one
+optimizer to several, a stage therefore sets `optimizer`, `pipeline` and `loss` to `null` and
+adds `optimizers`, see [adversarial.yaml](tests/project/configs/stage/adversarial.yaml).
 
 When a stage changes a `_target_`, for example to another optimizer, the arguments of the old
 one are dropped. Set the ones to keep again.
 
 ### Data
+
+Each sample has to be a dictionary, and its keys are the names used in the rest of the config:
+
+```python
+def __getitem__(self, index):
+    return {"image": self.images[index], "label": self.labels[index]}
+```
+
+For datasets that return tuples, such as those of torchvision, use `transform` to name the
+values of a batch: `def name_values(batch): return {"image": batch[0], "label": batch[1]}`.
 
 `train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, ray
 datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
@@ -122,8 +196,11 @@ command line, to print a line with the results of each validation.
 Continue with
 
 ```sh
-lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true
+lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true trainer.max_epochs=7
 ```
+
+`trainer.max_epochs` is the total, so 7 trains 2 more after a run of 5. Without
+`load_optimizer=true` only the weights are loaded, and training starts again at epoch 0.
 
 If you set your own `ModelCheckpoint` in the callbacks, add `save_on_exception: true` to it.
 
