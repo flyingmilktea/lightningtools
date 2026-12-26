@@ -118,3 +118,10 @@ def test_freeze_and_step_as_input():
 def test_reserved_names_in_batch_are_rejected():
     with pytest.raises(ValueError, match=r"\['step'\] in the batch are reserved"):
         check_batch({"step": 1, "x": 2})
+
+
+def test_keyword_only_arguments_are_bound():
+    def fn(a, *, b=1):
+        return a + b
+
+    assert BoundCall("fn", fn, output="sum")(a=1, b=5, unused=0) == {"sum": 6}
