@@ -6,9 +6,11 @@ import pytest
 import torch
 from conftest import ToyDataset, ToyModule
 from loguru import logger
+from omegaconf import OmegaConf
 from torch.utils.data import default_collate, default_convert
 
 from lightningtools.callbacks import SwitchDataLoaderScheduler
+from lightningtools.cli import check_config
 from lightningtools.data import DataModule, make_loader
 
 
@@ -27,8 +29,8 @@ def test_switch_dataset_between_epochs(fit):
     datamodule = DataModule(
         train_dataloader={"batch_size": 2},
         val_dataloader={"batch_size": 2},
-        train_dataset=[FakeRayDataset("first", log), FakeRayDataset("second", log)],
-        val_dataset=FakeRayDataset("val", []),
+        train=[FakeRayDataset("first", log), FakeRayDataset("second", log)],
+        val=FakeRayDataset("val", []),
     )
 
     fit(
@@ -47,7 +49,7 @@ def test_single_train_dataset():
     log = []
     dataset = FakeRayDataset("only", log)
 
-    DataModule({}, {}, dataset, dataset).train_dataloader()
+    DataModule(dataset, dataset).train_dataloader()
 
     assert log == ["only"]
 
@@ -215,12 +217,6 @@ def test_transform_works_with_ray_datasets():
     assert next(iter(loader))[0, 0] == 1
 
 
-@pytest.mark.parametrize("arguments", [{}, {"train": [1], "train_dataset": [1]}])
-def test_training_data_is_set_once(arguments):
-    with pytest.raises(ValueError, match="either train or train_dataset"):
-        DataModule(**arguments)
-
-
 class BrokenDataset(ToyDataset):
     """Each sample is its index, and those in broken raise an error."""
 
@@ -349,3 +345,10 @@ def test_skip_errors_can_differ_for_validation():
     assert len(labels(datamodule.train_dataloader())) == 19
     with pytest.raises(OSError, match="cannot read file 3"):
         labels(datamodule.val_dataloader())
+
+
+def test_old_data_config_is_rejected():
+    config = OmegaConf.create({"model": {}, "data_module": {"data_module": {}}})
+
+    with pytest.raises(ValueError, match="the config has no `data`"):
+        check_config(config)

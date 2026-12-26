@@ -162,30 +162,21 @@ class DataModule(L.LightningDataModule):
 
     def __init__(
         self,
+        train: Any,
+        val: Any = None,
+        *,
         train_dataloader: Mapping[str, Any] | None = None,
         val_dataloader: Mapping[str, Any] | None = None,
-        train_dataset: Any = None,
-        val_dataset: Any = None,
-        *,
-        train: Any = None,
-        val: Any = None,
         transform: Callable[[Any], Any] | None = None,
         **options: Any,
     ):
         super().__init__()
-        if (train is None) == (train_dataset is None):
-            raise ValueError(
-                "set the training data with either train or train_dataset."
-            )
-        if val is not None and val_dataset is not None:
-            raise ValueError("val and val_dataset are the same, use one of them.")
-        train = train_dataset if train is None else train
         if isinstance(train, (list, tuple, ListConfig)):
             self.train_datasets = list(train)
         else:
             self.train_datasets = [train]
         self.train_dataset = self.train_datasets[0]
-        self.val_dataset = val_dataset if val is None else val
+        self.val_dataset = val
         self.transform = transform
         self.train_options = options | dict(train_dataloader or {})
         self.val_options = options | dict(val_dataloader or {})

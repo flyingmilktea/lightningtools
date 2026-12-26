@@ -32,21 +32,17 @@ lightning_module:
     _partial_: true
     lr: 0.01
 
-data_module:
-  data_module:
-    _target_: lightningtools.data.DataModule
-    train_dataloader:
-      batch_size: 32
-    val_dataloader:
-      batch_size: 32
-    train_dataset:
-      _target_: quadrants.make_dataset
-      size: 1024
-      seed: 0
-    val_dataset:
-      _target_: quadrants.make_dataset
-      size: 256
-      seed: 1
+data:
+  _target_: lightningtools.data.DataModule
+  batch_size: 32
+  train:
+    _target_: quadrants.make_dataset
+    size: 1024
+    seed: 0
+  val:
+    _target_: quadrants.make_dataset
+    size: 256
+    seed: 1
 
 trainer:
   _target_: lightning.Trainer

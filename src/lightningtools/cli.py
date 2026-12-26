@@ -121,11 +121,11 @@ def init_ray(options=None):
 
 def check_config(cfg):
     """List everything that is missing at once, before loading anything."""
-    module, data = cfg.get("lightning_module") or {}, cfg.get("data_module")
+    module = cfg.get("lightning_module") or {}
     missing = []
     if cfg.get("model") is None and "model" not in module and len(module) < 2:
         missing.append("`model`, a module or several by name")
-    if cfg.get("data") is None and data is None:
+    if cfg.get("data") is None:
         missing.append("`data`, with `train` and optionally `val`")
     if missing:
         raise ValueError(f"the config has no {', and no '.join(missing)}.")
@@ -148,11 +148,7 @@ def as_loaded(function):
 
 def build_data(cfg):
     """`data` has arguments of DataModule, or a class of its own as _target_."""
-    config = cfg.get("data")
-    if config is None:
-        config = cfg.data_module
-        if "_target_" not in config:
-            config = config.data_module
+    config = cfg.data
     for target in find_targets(config):
         get_object(target)
     # imported by the functions that load the data, so it is probably used

@@ -261,7 +261,8 @@ if modules keep their names.
 | `inference_pipeline` | `inference` |
 | `param_group`, `optimizer_order`, `configure_optimizers` | `optimizers`, with `params` and `repeat` |
 | `train_stage` | files in `configs/stage` |
-| `data_module.data_module` | `data`, but the old one still works |
+| `data_module.data_module` | `data` |
+| `train_dataset`, `val_dataset` | `train`, `val` |
 
 Other changes:
 
