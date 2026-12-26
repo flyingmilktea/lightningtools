@@ -1,3 +1,4 @@
+import functools
 import pickle
 from typing import Any
 
@@ -9,6 +10,8 @@ from omegaconf import OmegaConf
 
 from lightningtools.loading import (
     average_checkpoints,
+    build_module,
+    create,
     find_checkpoints,
     ignore_pickled_optimizers,
     load_pretrained_module,
@@ -177,3 +180,52 @@ def test_find_checkpoints(tmp_path):
     assert find_checkpoints([paths[1], f"{tmp_path}/*.ckpt"]) == paths[::-1]
     with pytest.raises(ValueError, match="no checkpoint matches"):
         find_checkpoints(f"{tmp_path}/step=*.ckpt")
+
+
+class ScaledSampler:
+    def __init__(self, scale):
+        self.scale = scale
+
+    def __call__(self, network, x):
+        return network(x=x) * self.scale
+
+
+def make_adam(lr):
+    return functools.partial(torch.optim.Adam, lr=lr)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    "optimizer",
+    [
+        {"_target_": "torch.optim.Adam", "lr": "${lr}"},
+        {"_target_": "torch.optim.Adam", "_partial_": True, "lr": 0.5},
+        {"_target_": "test_loading.make_adam", "_partial_": False, "lr": 0.5},
+        "${shared}",
+    ],
+)
+def test_optimizer_with_and_without_partial(optimizer, nested):
+    module = {
+        "model": {"_target_": "torch.nn.Linear", "in_features": 4, "out_features": 4},
+        "output": "y",
+        "loss": {"l": {"fn": "torch.mean", "inputs": {"input": "y"}}},
+        "optimizer": optimizer,
+    }
+    cfg = {"lightning_module": module} if nested else module
+    shared = {"_target_": "torch.optim.Adam", "lr": "${lr}"}
+
+    built = build_module(OmegaConf.create(cfg | {"lr": 0.5, "shared": shared}))
+
+    created = built.optimizer_configs["main"].optimizer(built.parameters())
+    assert isinstance(created, torch.optim.Adam)
+    assert created.defaults["lr"] == 0.5
+
+
+def test_sampler_that_is_a_class_is_created():
+    sampler = {"_target_": "test_loading.ScaledSampler", "scale": 2}
+
+    (node,) = create(
+        "inference", OmegaConf.create([{"module": "a", "sampler": sampler}])
+    )
+
+    assert node["sampler"].scale == 2

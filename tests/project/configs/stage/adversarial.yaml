@@ -7,7 +7,7 @@ loss: null
 optimizers:
   g:
     params: [generator]
-    optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 1e-4}
+    optimizer: {_target_: torch.optim.AdamW, lr: 1e-4}
     pipeline:
       - {module: generator, inputs: {x: noise}, output: fake}
       - {module: discriminator, inputs: {x: fake}, output: score_fake}
@@ -16,7 +16,7 @@ optimizers:
       adv: toy.generator_loss
   d:
     params: [discriminator]
-    optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 1e-4}
+    optimizer: {_target_: torch.optim.AdamW, lr: 1e-4}
     pipeline:
       - {module: generator, inputs: {x: noise}, output: fake, freeze: true}
       - {module: discriminator, inputs: {x: fake}, output: score_fake}

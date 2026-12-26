@@ -24,7 +24,8 @@ loss:
 # arguments that are not in `inputs` are matched by name
 metrics:
   accuracy: mnist.accuracy
-optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.001}
+# created by the library, which adds the parameters of the model
+optimizer: {_target_: torch.optim.AdamW, lr: 0.001}
 
 data:
   # mnist is public. Without token: false, an expired login would make this fail

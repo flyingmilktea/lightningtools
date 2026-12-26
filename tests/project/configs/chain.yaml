@@ -7,4 +7,4 @@ pipeline:
   - {module: decoder, inputs: {x: latent}, output: reconstruction}
 loss:
   mse: {fn: torch.nn.functional.mse_loss, inputs: {input: reconstruction, target: image}}
-optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05}

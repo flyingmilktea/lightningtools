@@ -29,7 +29,6 @@ lightning_module:
         target: label
   optimizer:
     _target_: torch.optim.AdamW
-    _partial_: true
     lr: 0.01
 
 data:

@@ -38,7 +38,7 @@ loss:
   ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
 metrics:                    # logged, but not trained on
   accuracy: my_project.metrics.accuracy
-optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 1e-3}
+optimizer: {_target_: torch.optim.AdamW, lr: 1e-3}
 
 data:
   train: {_target_: datasets.load_dataset, path: my/dataset, split: train}
@@ -49,6 +49,18 @@ trainer: {max_epochs: 3}    # arguments of lightning.Trainer
 
 Losses and metrics are the path of a function. Arguments are matched by name with the
 batch and the outputs of the model, unless `inputs` says otherwise.
+
+`_target_` creates an object or calls a function, with the rest as arguments. `optimizer`,
+`scheduler` and `sampler` are different: the library calls them later, and adds the
+parameters, optimizer or network they need. Anywhere else, add `_partial_: true` to pass on a
+function with some arguments set, instead of its result:
+
+```yaml
+loss:
+  ce:
+    fn: {_target_: torch.nn.functional.cross_entropy, _partial_: true, label_smoothing: 0.1}
+    inputs: {input: logits, target: label}
+```
 
 | To | Add | Example |
 | --- | --- | --- |
@@ -191,14 +203,13 @@ pipeline = load("deploy", device="cuda")
 logits = pipeline(image=images)["logits"]
 ```
 
-Set a sampler for models that run in a loop, or write your own as a function, see
+Set a sampler for models that run in a loop, or write your own as a function or a class, see
 [samplers.py](src/lightningtools/samplers.py). It goes next to `model`, or on a node of
 `inference`:
 
 ```yaml
 sampler:
   _target_: lightningtools.samplers.autoregressive  # or euler for flow matching
-  _partial_: true
   max_new_tokens: 128
   cache: cache  # optional, an output that the network takes back for the next token
 ```

@@ -7,7 +7,7 @@ from glob import glob, has_magic
 from typing import Any
 
 import torch
-from hydra.utils import get_class, instantiate
+from hydra.utils import get_class, get_object, instantiate
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf
 
@@ -16,6 +16,42 @@ from lightningtools.trainer import BaseLightningModule
 TARGET = "lightningtools.trainer.BaseLightningModule"
 # arguments of BaseLightningModule that can be set at the top level of the config
 MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters)
+# those that have an optimizer, scheduler or sampler in them
+DELAYED_KEYS = {
+    "optimizer",
+    "scheduler",
+    "sampler",
+    "optimizers",
+    "pipeline",
+    "inference",
+}
+
+
+def add_partial(key: str | None, value: Any) -> Any:
+    """Add _partial_ to optimizers, schedulers and samplers, unless it is already set.
+
+    They need the parameters, optimizer or network, which only exist later. Samplers that
+    are a class are created, only their __call__ needs the network.
+    """
+    if key == "loss":
+        return value
+    if isinstance(value, list):
+        return [add_partial(None, item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if key in ("optimizer", "scheduler", "sampler") and "_target_" in value:
+        if key == "sampler" and isinstance(get_object(value["_target_"]), type):
+            return value
+        return {"_partial_": True} | value
+    return {k: add_partial(k, v) for k, v in value.items()}
+
+
+def create(key: str, value: Any, **convert: Any) -> Any:
+    if not OmegaConf.is_config(value):
+        return value
+    if key in DELAYED_KEYS:
+        value = add_partial(key, OmegaConf.to_container(value, resolve=True))
+    return instantiate(value, **convert)
 
 
 def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
@@ -29,10 +65,7 @@ def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
         config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
         # plain lists and dicts, which is what most functions and modules expect
         convert = {"_convert_": "all"}
-    return module_cls, {
-        k: instantiate(v, **convert) if OmegaConf.is_config(v) else v
-        for k, v in config.items()
-    }
+    return module_cls, {k: create(k, v, **convert) for k, v in config.items()}
 
 
 def build_module(cfg: DictConfig) -> BaseLightningModule:

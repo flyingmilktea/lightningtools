@@ -223,6 +223,16 @@ def test_null_removes_an_optimizer_and_a_loss(load_config):
     assert module.optimizer_order == ["g"]
 
 
+def test_partial_is_not_needed(load_config):
+    cfg = load_config("gan")
+    assert "_partial_" not in OmegaConf.to_yaml(cfg)
+
+    created = build_module(cfg).configure_optimizers()
+
+    assert [x["optimizer"].defaults["lr"] for x in created] == [0.05, 0.05]
+    assert "_partial_" not in OmegaConf.to_yaml(cfg)  # the config is not changed
+
+
 def run(name, path, *overrides):
     # the installed script, which does not look for files in the current folder by itself
     script = Path(sys.executable).parent / "lightning_trainer"
