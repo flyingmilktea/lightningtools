@@ -1216,8 +1216,8 @@ examples = [
 
 [package.metadata]
 requires-dist = [
-    { name = "hydra-core", marker = "python_full_version >= '3.14' and extra == 'train'", specifier = ">=1.4.0rc3" },
-    { name = "hydra-core", marker = "extra == 'train'", specifier = ">=1.3.2" },
+    { name = "hydra-core", marker = "python_full_version >= '3.14' and extra == 'train'", specifier = ">=1.4.0rc3,<1.5" },
+    { name = "hydra-core", marker = "extra == 'train'", specifier = ">=1.3.2,<1.5" },
     { name = "lightning", marker = "extra == 'train'", specifier = ">=2.1.3" },
     { name = "loguru", marker = "extra == 'train'" },
     { name = "munch", marker = "extra == 'train'" },
