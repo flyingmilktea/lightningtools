@@ -8,7 +8,12 @@ from loguru import logger
 from omegaconf import OmegaConf
 
 from lightningtools import loading, trainer
-from lightningtools.loading import ignore_pickled_optimizers, load_pretrained_module
+from lightningtools.loading import (
+    average_checkpoints,
+    find_checkpoints,
+    ignore_pickled_optimizers,
+    load_pretrained_module,
+)
 from lightningtools.lr_schedulers import NoamLR
 
 
@@ -113,3 +118,69 @@ def test_other_objects_in_checkpoints_are_still_refused(tmp_path):
 @pytest.mark.parametrize("name", ["build_module", "load_pretrained_module"])
 def test_former_import_paths_still_work(name):
     assert getattr(trainer, name) is getattr(loading, name)
+
+
+def save_weights(path, step, value, dtype=torch.float32, **extra):
+    weights = {"w": torch.full((2,), value, dtype=dtype), "count": torch.tensor(step)}
+    torch.save({"global_step": step, "state_dict": weights} | extra, path)
+    return str(path)
+
+
+def test_average_checkpoints(tmp_path):
+    # 10 comes before 9 in the order of names
+    paths = [
+        save_weights(tmp_path / "step=10.ckpt", 10, 6.0),
+        save_weights(tmp_path / "step=8.ckpt", 8, 0.0),
+        save_weights(tmp_path / "step=9.ckpt", 9, 3.0),
+        save_weights(tmp_path / "last.ckpt", 10, 6.0),  # must not count twice
+    ]
+
+    equal = average_checkpoints(paths)
+    moving = average_checkpoints(paths, decay=0.5)
+
+    assert equal["w"].tolist() == [3, 3]
+    assert moving["w"].tolist() == [3.75, 3.75]  # (0 / 2 + 3 / 2) / 2 + 6 / 2
+    assert equal["count"] == moving["count"] == 10
+
+
+def test_average_checkpoints_keeps_half_precision_exact(tmp_path):
+    paths = [
+        save_weights(tmp_path / f"{i}.ckpt", i, 1 + i / 1024, torch.float16)
+        for i in range(5)
+    ]
+
+    weights = average_checkpoints(paths)["w"]
+
+    assert weights.dtype == torch.float16
+    assert weights.tolist() == [1 + 2 / 1024] * 2
+
+
+def test_average_checkpoints_can_use_regular_weights(tmp_path):
+    regular = {"w": torch.ones(2)}
+    path = save_weights(tmp_path / "a.ckpt", 1, 5.0, current_model_state=regular)
+
+    assert average_checkpoints([path])["w"].tolist() == [5, 5]
+    assert average_checkpoints([path], regular=True)["w"].tolist() == [1, 1]
+    with pytest.raises(ValueError, match="were not averaged"):
+        path = save_weights(tmp_path / "b.ckpt", 1, 5.0)
+        average_checkpoints([path], regular=True)
+
+
+def test_average_checkpoints_rejects_mistakes(tmp_path):
+    first = save_weights(tmp_path / "a.ckpt", 1, 5.0)
+    other = tmp_path / "b.ckpt"
+    torch.save({"global_step": 2, "state_dict": {"x": torch.ones(2)}}, other)
+
+    with pytest.raises(ValueError, match=r"b.ckpt has other weights.*'w', 'x'"):
+        average_checkpoints([first, str(other)])
+    with pytest.raises(ValueError, match="decay"):
+        average_checkpoints([first], decay=1)
+
+
+def test_find_checkpoints(tmp_path):
+    paths = [save_weights(tmp_path / f"epoch={i}.ckpt", i, 1.0) for i in range(2)]
+
+    assert find_checkpoints(f"{tmp_path}/epoch=*.ckpt") == paths
+    assert find_checkpoints([paths[1], f"{tmp_path}/*.ckpt"]) == paths[::-1]
+    with pytest.raises(ValueError, match="no checkpoint matches"):
+        find_checkpoints(f"{tmp_path}/step=*.ckpt")

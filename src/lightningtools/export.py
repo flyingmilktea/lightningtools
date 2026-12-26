@@ -18,7 +18,11 @@ from lightningtools._notes import add_note
 from lightningtools.binding import BoundCall
 from lightningtools.cli import build_data, hydra_entry_point
 from lightningtools.config import MODEL_NAME
-from lightningtools.loading import load_pretrained_module
+from lightningtools.loading import (
+    average_checkpoints,
+    find_checkpoints,
+    load_pretrained_module,
+)
 from lightningtools.runtime import (
     FORMAT_VERSION,
     MANIFEST,
@@ -280,16 +284,32 @@ def get_example(cfg: DictConfig, export_cfg: DictConfig) -> Values:
     }
 
 
+def load_module(cfg: DictConfig, export_cfg: DictConfig) -> BaseLightningModule:
+    """With the weights of last_ckpt, or the average of export.checkpoints."""
+    decay, regular = export_cfg.get("decay"), export_cfg.get("regular_weights", False)
+    paths = export_cfg.get("checkpoints") or cfg.get("last_ckpt")
+    if paths is None:
+        raise ValueError(
+            "set last_ckpt to the checkpoint to export, or export.checkpoints to several."
+        )
+    paths = find_checkpoints(paths)
+    if decay is not None and len(paths) == 1:
+        raise ValueError(f"decay is for averaging, but there is only {paths[0]}.")
+    OmegaConf.update(cfg, "last_ckpt", paths[0], force_add=True)
+    module = load_pretrained_module(cfg, strict=True)
+    if len(paths) > 1 or regular:
+        module.load_state_dict(average_checkpoints(paths, decay, regular))
+    return module
+
+
 @hydra_entry_point
 def main(cfg: DictConfig):
-    if cfg.get("last_ckpt") is None:
-        raise ValueError("set last_ckpt to the checkpoint to export.")
     export_cfg = cfg.get("export") or OmegaConf.create()
     dynamic: Any = OmegaConf.to_container(
         export_cfg.get("dynamic") or OmegaConf.create()
     )
     export_pipeline(
-        load_pretrained_module(cfg, strict=True),
+        load_module(cfg, export_cfg),
         get_example(cfg, export_cfg),
         export_cfg.get("dir", "export"),
         dynamic,

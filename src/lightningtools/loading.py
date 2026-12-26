@@ -1,8 +1,9 @@
 """Builds the training module from a config, and loads checkpoints into it."""
 
 import inspect
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
+from glob import glob, has_magic
 from typing import Any
 
 import torch
@@ -72,6 +73,73 @@ def report_loaded_weights(path, module):
         logger.warning(f"not in the checkpoint: {sorted(expected - saved)}")
     if saved - expected:
         logger.warning(f"in the checkpoint but not used: {sorted(saved - expected)}")
+
+
+def find_checkpoints(paths: str | Iterable[str]) -> list[str]:
+    """Paths of checkpoints, given as a path, a pattern such as run/*.ckpt, or a list."""
+    found = []
+    for path in [paths] if isinstance(paths, str) else paths:
+        matches = sorted(glob(path)) if has_magic(path) else [path]
+        if not matches:
+            raise ValueError(f"no checkpoint matches {path}.")
+        found += matches
+    if not found:
+        raise ValueError("the list of checkpoints is empty.")
+    return list(dict.fromkeys(found))
+
+
+def read_weights(path: str, regular: bool = False) -> tuple[int, dict[str, Any]]:
+    """The training step and weights of a checkpoint. If weights were averaged in training,
+    regular picks those that were not.
+    """
+    with ignore_pickled_optimizers(path):
+        # only reads what is used, so many large checkpoints do not fill the memory
+        checkpoint = torch.load(path, map_location="cpu", mmap=True)
+    if regular and "current_model_state" not in checkpoint:
+        raise ValueError(f"{path} has no other weights, they were not averaged.")
+    weights = checkpoint["current_model_state" if regular else "state_dict"]
+    return checkpoint["global_step"], weights
+
+
+def average_checkpoints(
+    paths: Iterable[str], decay: float | None = None, regular: bool = False
+) -> dict[str, Any]:
+    """Average the weights of checkpoints, equally or with an exponential moving average in
+    the order of their training steps. Values that are not floats are from the last one.
+    """
+    if decay is not None and not 0 <= decay < 1:
+        raise ValueError(f"decay has to be at least 0 and below 1, not {decay}.")
+    checkpoints = [(*read_weights(path, regular), path) for path in paths]
+    checkpoints.sort(key=lambda checkpoint: checkpoint[0])
+    average: dict[str, Any] = {}
+    previous: tuple[int, dict[str, Any]] | None = None
+    used = 0
+    for step, weights, path in checkpoints:
+        if previous is not None:
+            if different := previous[1].keys() ^ weights.keys():
+                raise ValueError(
+                    f"{path} has other weights than the rest: {sorted(different)[:5]}"
+                )
+            if step == previous[0] and all(
+                torch.equal(v, previous[1][k]) for k, v in weights.items()
+            ):
+                logger.info(f"skipped {path}, it is the same as the one before")
+                continue
+        used += 1
+        previous = step, weights
+        logger.info(f"averaging {path} of step {step}")
+        for name, value in weights.items():
+            if used == 1 or not value.is_floating_point():
+                # half precision would add up rounding errors
+                is_half = value.is_floating_point() and value.dtype.itemsize < 4
+                average[name] = value.float() if is_half else value.clone()
+            else:
+                average[name].lerp_(
+                    value.to(average[name].dtype),
+                    1 / used if decay is None else 1 - decay,
+                )
+    assert previous is not None
+    return {name: value.to(previous[1][name].dtype) for name, value in average.items()}
 
 
 class IgnoredOptimizer:

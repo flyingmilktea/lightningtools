@@ -212,6 +212,35 @@ export:
   fallback: [decoder]
 ```
 
+### Averaging checkpoints
+
+Export can average the weights of several checkpoints, so that you can compare averages without
+training again. Keep the checkpoints in training:
+
+```yaml
+trainer:
+  callbacks:
+    - _target_: lightning.pytorch.callbacks.ModelCheckpoint
+      filename: "{epoch}"
+      save_top_k: -1  # all of them
+      save_last: true
+      save_on_exception: true
+```
+
+Then pick the ones to average, with a pattern or a list:
+
+```sh
+lightning_export 'export.checkpoints=run/epoch=*.ckpt'                   # equal parts
+lightning_export 'export.checkpoints=run/epoch=*.ckpt' export.decay=0.5  # later ones count more
+lightning_export 'export.checkpoints=[run/epoch=7.ckpt,run/epoch=9.ckpt]'
+lightning_export last_ckpt=run/epoch=7.ckpt                              # only this one
+```
+
+With `decay`, each checkpoint in order of training steps keeps that part of the average before
+it. For checkpoints of a run with `EMAWeightAveraging`, `export.regular_weights=true` takes the
+weights before averaging in training. Statistics of batch norm are averaged too, which is not
+exact.
+
 ## Moving from the old config form
 
 Configs with `modules`, `methods` and `loss_sets` still work, with a warning. Checkpoints

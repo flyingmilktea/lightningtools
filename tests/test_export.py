@@ -14,6 +14,7 @@ from lightningtools.export import (
     export_pipeline,
     get_example,
     get_model_configs,
+    load_module,
 )
 from lightningtools.runtime import load
 from lightningtools.trainer import BaseLightningModule
@@ -413,3 +414,41 @@ def test_model_configs():
     assert get_model_configs(cfg) == {"model": MODEL_CONFIG}
     cfg = OmegaConf.create({"lightning_module": {"model": {"net": MODEL_CONFIG}}})
     assert get_model_configs(cfg) == {"net": MODEL_CONFIG}
+
+
+def test_load_module_averages_checkpoints(tmp_path):
+    cfg = OmegaConf.create(
+        {
+            "model": {
+                "_target_": "torch.nn.Linear",
+                "in_features": 1,
+                "out_features": 1,
+            },
+            "inputs": {"input": "x"},
+            "output": "y",
+            "loss": {"l1": {"fn": "torch.nn.functional.l1_loss"}},
+        }
+    )
+    weights = {"model.weight": torch.ones(1, 1), "model.bias": torch.ones(1)}
+    for step in (1, 3):
+        torch.save(
+            {
+                "global_step": step,
+                "state_dict": {k: v * step for k, v in weights.items()},
+                "pytorch-lightning_version": "2.6.0",
+            },
+            tmp_path / f"epoch={step}.ckpt",
+        )
+
+    def value(cfg, **export_cfg):
+        module: Any = load_module(cfg.copy(), OmegaConf.create(export_cfg))
+        return module.model.bias.item()
+
+    pattern = f"{tmp_path}/epoch=*.ckpt"
+    assert value(cfg, checkpoints=pattern) == 2
+    assert value(cfg, checkpoints=pattern, decay=0.25) == 2.5
+    assert value(OmegaConf.merge(cfg, {"last_ckpt": f"{tmp_path}/epoch=3.ckpt"})) == 3
+    with pytest.raises(ValueError, match="only"):
+        value(cfg, checkpoints=f"{tmp_path}/epoch=1.ckpt", decay=0.5)
+    with pytest.raises(ValueError, match="last_ckpt"):
+        value(cfg)

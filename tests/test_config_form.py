@@ -267,6 +267,8 @@ def test_two_stages_from_the_command_line(tmp_path):
         ("trainer.max_epochs=3", "++trainer.max_epochs=3"),
         ("export.dir=deploy", "++export.dir=deploy"),
         ("compile=true", "++compile=true"),
+        ("export.checkpoints=[a=1.ckpt,b]", "++export.checkpoints=[a\\=1.ckpt,b]"),
+        ("export.checkpoints=a=*.ckpt", "++export.checkpoints=a\\=*.ckpt"),
         # these can be config groups
         ("trainer=gpu", "trainer=gpu"),
         ("stage=finetune", "stage=finetune"),

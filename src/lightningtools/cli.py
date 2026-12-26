@@ -47,7 +47,7 @@ def register_resolvers():
 
 def adapt_override(argument):
     """Let options with a default be set without `+`, even if the config lacks them, and
-    allow = in the path of a checkpoint. Hydra rejects both.
+    allow = in paths of checkpoints. Hydra rejects both.
     """
     if not re.match(
         r"(last_ckpt|load_optimizer|seed|print_results|compile)=|(trainer|ray|export)\.",
@@ -55,7 +55,7 @@ def adapt_override(argument):
     ):
         return argument
     key, _, value = argument.partition("=")
-    if key == "last_ckpt" and not re.search(r"[\\'\"]", value):
+    if key in ("last_ckpt", "export.checkpoints") and not re.search(r"[\\'\"]", value):
         value = value.replace("=", "\\=")
     return f"++{key}={value}"
 
