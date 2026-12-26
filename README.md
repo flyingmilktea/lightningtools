@@ -103,10 +103,19 @@ pipeline:
 | `sampler` | Function that calls the module in a loop, see [Deployment](#deployment) |
 | `overwrite` | Do not warn when it replaces a value that it does not take as input |
 
-Losses also take `scale` and `start_step`.
+`loss` can have several entries, which are added up. They also take `start_step`, and `scale` to
+multiply them with.
 
-`inference` is a list of nodes too. It is what gets exported, and defaults to `pipeline`. It has
-to be set if there are several optimizers, since each of them has a pipeline of its own.
+`pipeline` is what runs in training and validation. `inference` is what gets exported, and is a
+list of nodes too. With one optimizer you can leave it out to use `pipeline`. With several, each
+optimizer has a complete pipeline of its own, including any augmentation, so `inference` has to
+be set:
+
+```yaml
+inference:
+  - {module: encoder, inputs: {x: image}, output: latent}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+```
 
 | Option of each entry in `optimizers` | |
 | --- | --- |
@@ -270,6 +279,8 @@ training. This fails if the exported pipeline gives different results.
 ```sh
 lightning_export last_ckpt=last.ckpt export.dir=deploy
 ```
+
+If it was trained in a stage, add the same one, such as `stage=finetune`.
 
 Run it without the config, the model code or any training library:
 
