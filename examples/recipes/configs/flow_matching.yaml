@@ -1,0 +1,20 @@
+# Learns the direction from noise to data, then follows it in steps to generate.
+model:
+  velocity: {_target_: models.Velocity}
+# training: mix noise into the data, and predict the direction at that point
+pipeline:
+  - {fn: models.add_noise}  # returns x, t and target
+  - {module: velocity, output: velocity}
+# inference: the sampler starts from noise and calls the module 25 times
+inference:
+  - module: velocity
+    output: velocity
+    sampler: {_target_: lightningtools.samplers.euler, steps: 25}
+loss:
+  mse: {fn: torch.nn.functional.mse_loss, inputs: {input: velocity, target: target}}
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}

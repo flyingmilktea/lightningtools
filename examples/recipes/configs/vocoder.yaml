@@ -1,0 +1,13 @@
+# First stage: train a generator to reconstruct. stage/adversarial.yaml is the second.
+model:
+  generator: {_target_: models.Net}
+pipeline:
+  - {module: generator, inputs: {x: noise}, output: fake}
+loss:
+  mel: models.reconstruction
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05, betas: [0.8, 0.99]}
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}

@@ -1,28 +1,21 @@
 """The summary of what is going to run, printed before training."""
 
 import textwrap
-from pathlib import Path
 from typing import Any
 
 import pytest
 from conftest import ToyModule
-from hydra import compose, initialize_config_dir
 from rich.console import Console
 
-from lightningtools.cli import adapt_overrides, build_data
+from lightningtools.cli import build_data
 from lightningtools.loading import build_module
 from lightningtools.summary import describe_run, make_table
 
-PROJECT = Path(__file__).parent / "project"
-
 
 @pytest.fixture
-def summarize(fit, monkeypatch):
-    monkeypatch.syspath_prepend(PROJECT)
-
+def summarize(fit, load_config):
     def _summarize(name, *overrides):
-        with initialize_config_dir(str(PROJECT / "configs"), version_base="1.3"):
-            cfg = compose(name, adapt_overrides(overrides))
+        cfg = load_config(name, *overrides)
         module: Any = build_module(cfg)
         trainer = fit(module, datamodule=build_data(cfg), max_epochs=0)
         rows = describe_run(module, trainer)
@@ -39,7 +32,7 @@ def summarize(fit, monkeypatch):
 def test_one_optimizer(summarize):
     summary = summarize(
         "scheduler",
-        "+loss.penalty={fn: toy.generator_loss, inputs: {score_fake: logits}, scale: 0.1}",
+        "+loss.penalty={fn: models.generator_loss, inputs: {score_fake: logits}, scale: 0.1}",
         "+trainer.gradient_clip_val=1",
     )
 
@@ -81,8 +74,8 @@ def test_several_optimizers(summarize):
 
 def test_sampler_and_train_only_node(summarize):
     summary = summarize(
-        "flow",
-        "pipeline=[{fn: toy.shift, train_only: true}, {fn: toy.add_noise}, "
+        "flow_matching",
+        "pipeline=[{fn: toy.shift, train_only: true}, {fn: models.add_noise}, "
         "{module: velocity, output: velocity}]",
     )
 

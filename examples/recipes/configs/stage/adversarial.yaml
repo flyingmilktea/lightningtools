@@ -1,6 +1,7 @@
-# @package _global_
+# Second stage of vocoder.yaml, with only what is different. Adds a discriminator.
 model:
-  discriminator: {_target_: toy.Net, out: 1}
+  discriminator: {_target_: models.Net, out: 1}
+# null removes what is replaced by `optimizers`
 optimizer: null
 pipeline: null
 loss: null
@@ -12,8 +13,8 @@ optimizers:
       - {module: generator, inputs: {x: noise}, output: fake}
       - {module: discriminator, inputs: {x: fake}, output: score_fake}
     loss:
-      mel: toy.reconstruction
-      adv: toy.generator_loss
+      mel: models.reconstruction
+      adv: models.generator_loss
   d:
     params: [discriminator]
     optimizer: {_target_: torch.optim.AdamW, lr: 1e-4}
@@ -22,6 +23,6 @@ optimizers:
       - {module: discriminator, inputs: {x: fake}, output: score_fake}
       - {module: discriminator, inputs: {x: image}, output: score_real}
     loss:
-      adv: toy.discriminator_loss
+      adv: models.discriminator_loss
 inference:
   - {module: generator, inputs: {x: noise}, output: fake}

@@ -1,26 +1,31 @@
-defaults:
-  - common
-  - _self_
+# Two optimizers that take turns, one batch each.
 model:
-  generator: {_target_: toy.Net}
-  discriminator: {_target_: toy.Net, out: 1}
+  generator: {_target_: models.Net}
+  discriminator: {_target_: models.Net, out: 1}
 optimizers:
   g:
-    params: [generator]
+    params: [generator]  # the discriminator is used, but not updated
     optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
     pipeline:
       - {module: generator, inputs: {x: noise}, output: fake}
       - {module: discriminator, inputs: {x: fake}, output: score_fake}
     loss:
-      adv: toy.generator_loss
+      adv: models.generator_loss
   d:
     params: [discriminator]
     optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
     pipeline:
+      # freeze saves the gradients of the generator, which are not needed here
       - {module: generator, inputs: {x: noise}, output: fake, freeze: true}
       - {module: discriminator, inputs: {x: fake}, output: score_fake}
       - {module: discriminator, inputs: {x: image}, output: score_real}
     loss:
-      adv: toy.discriminator_loss
+      adv: models.discriminator_loss
+# needed with several optimizers, since each has a pipeline of its own
 inference:
   - {module: generator, inputs: {x: noise}, output: fake}
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}

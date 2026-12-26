@@ -1,12 +1,32 @@
+import os
+from pathlib import Path
 from typing import Any
 
 import lightning as L
 import pytest
 import torch
+from hydra import compose, initialize_config_dir
 from lightning.pytorch.loggers import Logger
 
 from lightningtools import reporter
+from lightningtools.cli import adapt_overrides
 from lightningtools.trainer import BaseLightningModule
+
+ROOT = Path(__file__).parent.parent
+# configs of both can use the python files of both
+PROJECTS = [ROOT / "examples" / "recipes", ROOT / "tests" / "project"]
+
+
+def find_project(config_name):
+    """The folder that has this config."""
+    for project in PROJECTS:
+        if (project / "configs" / f"{config_name}.yaml").exists():
+            return project
+    raise FileNotFoundError(config_name)
+
+
+def project_env():
+    return os.environ | {"PYTHONPATH": os.pathsep.join(map(str, PROJECTS))}
 
 
 class RecordingLogger(Logger):
@@ -141,3 +161,16 @@ def fit(tmp_path):
         return trainer
 
     return _fit
+
+
+@pytest.fixture
+def load_config(monkeypatch):
+    for project in PROJECTS:
+        monkeypatch.syspath_prepend(project)
+
+    def _load_config(name, *overrides):
+        path = str(find_project(name) / "configs")
+        with initialize_config_dir(path, version_base="1.3"):
+            return compose(name, adapt_overrides(overrides))
+
+    return _load_config

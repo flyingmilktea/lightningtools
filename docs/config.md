@@ -105,7 +105,7 @@ This is a new run that starts at epoch 0, so `max_epochs` is the number of epoch
 
 Dictionaries are merged, lists are replaced, and `null` removes an entry. To go from one
 optimizer to several, a stage therefore sets `optimizer`, `pipeline` and `loss` to `null` and
-adds `optimizers`, see [adversarial.yaml](../tests/project/configs/stage/adversarial.yaml).
+adds `optimizers`, see [adversarial.yaml](../examples/recipes/configs/stage/adversarial.yaml).
 
 When a stage changes a `_target_`, for example to another optimizer, the arguments of the old
 one are dropped. Set the ones to keep again.

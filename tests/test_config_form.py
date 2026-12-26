@@ -1,4 +1,4 @@
-"""The config form: every use case with the project in tests/project, and its rules."""
+"""The config form: every use case in examples/recipes, and the rules."""
 
 import json
 import re
@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 import torch
-from hydra import compose, initialize_config_dir
+from conftest import find_project, project_env
 from lightning.pytorch.callbacks import ModelCheckpoint
 from loguru import logger
 from omegaconf import OmegaConf
@@ -35,19 +35,6 @@ from lightningtools.trainer import (
     first_sample,
 )
 
-PROJECT = Path(__file__).parent / "project"
-
-
-@pytest.fixture
-def load_config(monkeypatch):
-    monkeypatch.syspath_prepend(PROJECT)
-
-    def _load_config(name, *overrides):
-        with initialize_config_dir(str(PROJECT / "configs"), version_base="1.3"):
-            return compose(name, adapt_overrides(overrides))
-
-    return _load_config
-
 
 def train(fit, cfg, **kwargs):
     torch.manual_seed(0)
@@ -61,8 +48,8 @@ CASES = {
     "classifier": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
     "scheduler": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
     "chain": ({"main/mse"}, "reconstruction", (3, 4)),
-    "flow": ({"main/mse"}, "sample", (3, 4)),
-    "ar": ({"main/ce"}, "sample", (3, 11)),
+    "flow_matching": ({"main/mse"}, "sample", (3, 4)),
+    "language_model": ({"main/ce"}, "sample", (3, 11)),
     "gan": ({"g/adv", "d/adv"}, "fake", (3, 4)),
     "vocoder": ({"main/mel"}, "fake", (3, 4)),
 }
@@ -86,12 +73,13 @@ def test_use_case_trains_and_exports(fit, load_config, tmp_path, name):
     data = build_data(load_config(name)).val_dataset
     batch = torch.utils.data.default_collate([data[i] for i in range(3)])
     batch = {
-        "prompt" if k == "tokens" and name == "ar" else k: v for k, v in batch.items()
+        "prompt" if k == "tokens" and name == "language_model" else k: v
+        for k, v in batch.items()
     }
     with torch.no_grad():
         expected = module(batch)[output]
     assert expected.shape == shape
-    dynamic = {"tokens": [0, 1]}
+    dynamic = load_config(name).get("export", {}).get("dynamic")
     export_pipeline(module, batch, tmp_path / "deploy", dynamic)
     torch.testing.assert_close(load(tmp_path / "deploy")(**batch)[output], expected)
 
@@ -255,7 +243,8 @@ def run(name, path, *overrides):
     result = subprocess.run(
         [script, "--config-name", name, f"hydra.run.dir={path}", *overrides],
         check=False,
-        cwd=PROJECT,
+        cwd=find_project(name),
+        env=project_env(),
         timeout=120,
         capture_output=True,
         text=True,
@@ -596,7 +585,8 @@ def test_interrupted_training_saves_a_checkpoint(tmp_path):
             "+trainer.callbacks=[{_target_: toy.Interrupt, step: 3}]",
         ],
         check=False,
-        cwd=PROJECT,
+        cwd=find_project("classifier"),
+        env=project_env(),
         capture_output=True,
         text=True,
     )
@@ -610,7 +600,7 @@ def test_export_uses_averaged_weights(fit, load_config, tmp_path):
     callbacks = pytest.importorskip("lightning.pytorch.callbacks")
     if not hasattr(callbacks, "EMAWeightAveraging"):
         pytest.skip("needs lightning 2.6")
-    cfg = load_config("flow", f"+last_ckpt={tmp_path}/last.ckpt")
+    cfg = load_config("flow_matching", f"+last_ckpt={tmp_path}/last.ckpt")
     average = callbacks.EMAWeightAveraging(decay=0.9)
     checkpoint = ModelCheckpoint(tmp_path, "last")
 
@@ -769,7 +759,7 @@ def test_stage_in_defaults_and_on_the_command_line(tmp_path):
 @pytest.mark.parametrize(
     ("override", "suggestion"),
     [
-        ("+metric={accuracy: toy.accuracy}", "metrics"),
+        ("+metric={accuracy: models.accuracy}", "metrics"),
         ("+print_result=true", "print_results"),
     ],
 )

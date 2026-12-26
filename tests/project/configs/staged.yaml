@@ -1,1 +1,1 @@
-defaults: [classifier, _self_, {stage: adversarial}]
+defaults: [classifier, _self_, {override stage: finetune}]

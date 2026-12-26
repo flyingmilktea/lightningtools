@@ -17,7 +17,8 @@ Inspired by the configs of [SpeechBrain](https://github.com/speechbrain/speechbr
 
 ## Getting started
 
-The [MNIST example](examples/mnist) covers training, resuming, export and prediction.
+The [MNIST example](examples/mnist) covers training, resuming, export and prediction. The
+[recipes](examples/recipes) have a small config for each use case, such as a GAN.
 
 Put the config in `configs/config.yaml` and run `lightning_trainer` from the folder that has
 `configs`. The simplest config has one model and one optimizer:
@@ -112,13 +113,13 @@ logits = pipeline(image=images)["logits"]
 
 | To | Add | Example |
 | --- | --- | --- |
-| Schedule the learning rate | `scheduler`, with `scheduler_interval` set to `step` or `epoch`, or `scheduler_monitor` for `ReduceLROnPlateau` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
+| Schedule the learning rate | `scheduler`, with `scheduler_interval` set to `step` or `epoch`, or `scheduler_monitor` for `ReduceLROnPlateau` | [scheduler.yaml](examples/recipes/configs/scheduler.yaml) |
 | Clip gradients | `gradient_clip_val` in `trainer`, which limits their norm | |
-| Chain several modules | names in `model`, and `pipeline` | [chain.yaml](tests/project/configs/chain.yaml) |
-| Train diffusion or flow matching | `inference` with a sampler | [flow.yaml](tests/project/configs/flow.yaml) |
-| Generate tokens | `sampler` | [ar.yaml](tests/project/configs/ar.yaml) |
-| Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](tests/project/configs/gan.yaml) |
-| Train in stages | a file in `configs/stage` | [adversarial.yaml](tests/project/configs/stage/adversarial.yaml) |
+| Chain several modules | names in `model`, and `pipeline` | [chain.yaml](examples/recipes/configs/chain.yaml) |
+| Train diffusion or flow matching | `inference` with a sampler | [flow_matching.yaml](examples/recipes/configs/flow_matching.yaml) |
+| Generate tokens | `sampler` | [language_model.yaml](examples/recipes/configs/language_model.yaml) |
+| Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](examples/recipes/configs/gan.yaml) |
+| Train in stages | a file in `configs/stage` | [adversarial.yaml](examples/recipes/configs/stage/adversarial.yaml) |
 
 | Page | What it covers |
 | --- | --- |

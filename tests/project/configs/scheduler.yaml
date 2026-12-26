@@ -1,3 +1,0 @@
-defaults: [classifier, _self_]
-scheduler: {_target_: lightningtools.lr_schedulers.NoamLR, warmup_steps: 10}
-scheduler_interval: step

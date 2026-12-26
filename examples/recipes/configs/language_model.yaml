@@ -1,0 +1,21 @@
+# Predicts the next token in training, and generates one token at a time in inference.
+model: {_target_: models.LanguageModel}
+output: logits
+# only for inference, which takes `prompt` instead of `tokens`
+sampler: {_target_: lightningtools.samplers.autoregressive, max_new_tokens: 5}
+loss:
+  ce: models.next_token
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
+
+export:
+  # the batches of validation have no prompt, so export needs an example
+  example:
+    prompt: {_target_: torch.randint, high: 10, size: [2, 5]}
+  # the network is called with sequences of any length
+  dynamic:
+    tokens: [0, 1]
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}
