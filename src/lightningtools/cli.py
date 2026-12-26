@@ -4,6 +4,7 @@ import lightningtools._train_extra  # noqa: F401
 
 # isort: split
 import functools
+import inspect
 import logging
 import os
 import re
@@ -30,6 +31,13 @@ from lightningtools.loading import (
     load_pretrained_module,
 )
 from lightningtools.stages import drop_replaced_arguments
+
+# also save on errors and ctrl-c, which older versions of lightning cannot
+CHECKPOINT_OPTIONS: dict[str, Any] = (
+    {"save_on_exception": True}
+    if "save_on_exception" in inspect.signature(ModelCheckpoint).parameters
+    else {}
+)
 
 
 def register_resolvers():
@@ -171,7 +179,7 @@ def build_trainer(cfg):
     if options.get("enable_checkpointing", True) and not any(
         isinstance(callback, Checkpoint) for callback in callbacks
     ):
-        callbacks.append(ModelCheckpoint(dirpath=path, filename="last"))
+        callbacks.append(ModelCheckpoint(path, "last", **CHECKPOINT_OPTIONS))
     options.setdefault("logger", CSVLogger(path, name=None, version=""))
     return L.Trainer(**({"default_root_dir": path} | options), callbacks=callbacks)
 

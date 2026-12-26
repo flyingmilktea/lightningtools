@@ -98,6 +98,17 @@ options go to the loader.
 The progress bar shows the loss. Set `print_results: true`, also as `print_results=true` on the
 command line, to print a line with the results of each validation.
 
+### Stopping and resuming
+
+`last.ckpt` is saved after each epoch, on errors and on Ctrl-C (with lightning 2.5.3 or newer).
+Continue with
+
+```sh
+lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true
+```
+
+If you set your own `ModelCheckpoint` in the callbacks, add `save_on_exception: true` to it.
+
 ### Your own LightningModule
 
 ```yaml

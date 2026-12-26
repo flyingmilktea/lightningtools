@@ -1,5 +1,6 @@
 """Small versions of the models in the example configs."""
 
+import lightning as L
 import torch
 from torch import nn
 
@@ -90,3 +91,14 @@ def discriminator_loss(score_fake, score_real):
     return (
         nn.functional.softplus(score_fake) + nn.functional.softplus(-score_real)
     ).mean()
+
+
+class Interrupt(L.Callback):
+    """Same as ctrl-c after the given step."""
+
+    def __init__(self, step):
+        self.step = step
+
+    def on_train_batch_end(self, trainer, pl_module, *args, **kwargs):
+        if trainer.global_step == self.step:
+            raise KeyboardInterrupt

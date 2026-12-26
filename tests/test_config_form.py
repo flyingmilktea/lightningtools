@@ -531,3 +531,27 @@ def test_missing_input_names_the_culprit():
 def test_ambiguous_config_is_rejected(overrides):
     with pytest.raises(ValueError):
         make_simple_module(**overrides)
+
+
+def test_interrupted_training_saves_a_checkpoint(tmp_path):
+    result = subprocess.run(
+        [
+            *(
+                sys.executable,
+                "-m",
+                "lightningtools.trainer",
+                "--config-name",
+                "classifier",
+            ),
+            *(f"hydra.run.dir={tmp_path}", "trainer.accelerator=cpu"),
+            "+trainer.callbacks=[{_target_: toy.Interrupt, step: 3}]",
+        ],
+        check=False,
+        cwd=PROJECT,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1, result.stderr[-3000:]
+    checkpoint = torch.load(tmp_path / "last.ckpt", weights_only=False)
+    assert checkpoint["global_step"] == 3
