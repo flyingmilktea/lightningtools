@@ -1,17 +1,21 @@
+.PHONY: install install-dev reset
+
 install:
-	- git submodule update --init --recursive --remote --force
 	uv sync --no-dev --extra train --extra ray
 
 install-dev:
-	- git submodule update --init --recursive --remote --force
 	uv sync
 	uv run pre-commit install
 
+# make main and dev the same as on github
 reset:
-	git fetch
-	git remote prune origin
-	git checkout main -f
+	@test -z "$$(git status --porcelain)" || { echo "There are uncommitted changes, commit or stash them first."; exit 1; }
+	git fetch --prune origin
+	@echo "Commits that will be lost:"
+	@for branch in main dev; do git --no-pager log --oneline "origin/$$branch..$$branch" || exit 1; done
+	@printf "Reset main and dev to origin? [y/N] "; read answer; test "$$answer" = y
+	git checkout main
 	git reset --hard origin/main
-	git checkout dev -f
+	git checkout dev
 	git reset --hard origin/dev
 	$(MAKE) install
