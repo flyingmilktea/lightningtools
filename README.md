@@ -89,7 +89,8 @@ Changing `_target_` of an optimizer in a stage keeps its other old arguments.
 
 `train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, ray
 datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
-to 255. `transform` is a function applied to each batch. All other options go to the loader.
+to 255, which needs `pillow`. `transform` is a function applied to each batch. All other
+options go to the loader.
 
 ### Your own LightningModule
 
