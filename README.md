@@ -75,6 +75,8 @@ loss:
 A misspelled setting is an error, also at the top level if it looks like one of ours. Other
 settings at the top level are left to your project.
 
+The random seed is 42, unless you set `seed`.
+
 To log the learning rate, add
 `{_target_: lightning.pytorch.callbacks.LearningRateMonitor}` to `callbacks` of the trainer.
 
