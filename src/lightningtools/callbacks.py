@@ -110,15 +110,15 @@ class DynamicWarmerScheduler(Callback):
 
 
 class SwitchDataLoaderScheduler(Callback):
-    def __init__(self, max_epoch_each_stage: Iterable[int]):
+    def __init__(self, max_epoch_each_phase: Iterable[int]):
         super().__init__()
-        self.max_epoch_each_stage = list(
-            accumulate(max_epoch_each_stage)
+        self.max_epoch_each_phase = list(
+            accumulate(max_epoch_each_phase)
         )  # [1,4,6] -> [1,5,11]
 
     def on_train_epoch_start(self, trainer, pl_module):
         # preparing next epoch's data
-        for i, e in enumerate(self.max_epoch_each_stage):
+        for i, e in enumerate(self.max_epoch_each_phase):
             if trainer.current_epoch == e - 1:
                 trainer.datamodule.set_phase(i + 1)
 
