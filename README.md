@@ -109,6 +109,21 @@ lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true
 
 If you set your own `ModelCheckpoint` in the callbacks, add `save_on_exception: true` to it.
 
+### Averaged weights
+
+An exponential moving average of the weights often gives better samples from generative models.
+It needs lightning 2.6 or newer:
+
+```yaml
+trainer:
+  callbacks:
+    - {_target_: lightning.pytorch.callbacks.EMAWeightAveraging, decay: 0.999}
+```
+
+Validation, `lightning_export` and fine-tuning then use the averaged weights, and resuming
+continues with the regular ones. With several optimizers, every turn counts as a step of the
+average.
+
 ### Your own LightningModule
 
 ```yaml

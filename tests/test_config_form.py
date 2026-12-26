@@ -555,3 +555,28 @@ def test_interrupted_training_saves_a_checkpoint(tmp_path):
     assert result.returncode == 1, result.stderr[-3000:]
     checkpoint = torch.load(tmp_path / "last.ckpt", weights_only=False)
     assert checkpoint["global_step"] == 3
+
+
+def test_export_uses_averaged_weights(fit, load_config, tmp_path):
+    callbacks = pytest.importorskip("lightning.pytorch.callbacks")
+    if not hasattr(callbacks, "EMAWeightAveraging"):
+        pytest.skip("needs lightning 2.6")
+    cfg = load_config("flow", f"+last_ckpt={tmp_path}/last.ckpt")
+    average = callbacks.EMAWeightAveraging(decay=0.9)
+    checkpoint = ModelCheckpoint(tmp_path, "last")
+
+    train(fit, cfg, callbacks=[average, checkpoint], enable_checkpointing=True)
+
+    saved = torch.load(tmp_path / "last.ckpt", weights_only=False)
+    module: Any = load_pretrained_module(cfg, strict=True)
+    for name, value in module.state_dict().items():
+        torch.testing.assert_close(value, saved["state_dict"][name])
+        assert not torch.allclose(value, saved["current_model_state"][name])
+
+    batch = next(iter(build_data(cfg).val_dataloader()))
+    export_pipeline(module, batch, tmp_path / "export")
+    regular: Any = build_module(cfg)
+    regular.load_state_dict(saved["current_model_state"])
+    exported = load(tmp_path / "export")(**batch)["sample"]
+    torch.testing.assert_close(exported, module(batch)["sample"])
+    assert not torch.allclose(exported, regular(batch)["sample"])
