@@ -1,7 +1,8 @@
 """Builds the training module from a config, and loads checkpoints into it."""
 
+import functools
 import inspect
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Collection, Generator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from glob import glob, has_magic
 from typing import Any
@@ -29,6 +30,42 @@ DELAYED_KEYS = {
 }
 
 
+def get_function(
+    path: str, args: Collection[Any] = (), kwargs: dict[str, Any] | None = None
+) -> Any:
+    """The function at path, with some arguments set."""
+    function = get_object(path)
+    if not args and not kwargs:
+        return function
+
+    # not a partial, since hydra replaces those with its own kind that cannot be saved
+    @functools.wraps(function)
+    def with_arguments(*more_args, **more_kwargs):
+        return function(*args, *more_args, **((kwargs or {}) | more_kwargs))
+
+    return with_arguments
+
+
+def use_plain_functions(value: Any) -> Any:
+    """Functions with _partial_ in the arguments of a scheduler, such as in LambdaLR, become
+    part of checkpoints. Those made by hydra 1.4 cannot be saved.
+    """
+    if isinstance(value, list):
+        return [use_plain_functions(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    value = {k: use_plain_functions(v) for k, v in value.items()}
+    if not value.get("_partial_") or {"_convert_", "_recursive_"} & set(value):
+        return value
+    kwargs = {k: v for k, v in value.items() if k not in ("_target_", "_partial_")}
+    return {
+        "_target_": f"{__name__}.{get_function.__name__}",
+        "path": value["_target_"],
+        "args": kwargs.pop("_args_", []),
+        "kwargs": kwargs,
+    }
+
+
 def add_partial(key: str | None, value: Any) -> Any:
     """Add _partial_ to optimizers, schedulers and samplers, unless it is already set.
 
@@ -44,6 +81,8 @@ def add_partial(key: str | None, value: Any) -> Any:
     if key in ("optimizer", "scheduler", "sampler") and "_target_" in value:
         if key == "sampler" and isinstance(get_object(value["_target_"]), type):
             return value
+        if key == "scheduler":
+            value = {k: use_plain_functions(v) for k, v in value.items()}
         return {"_partial_": True} | value
     return {k: add_partial(k, v) for k, v in value.items()}
 

@@ -109,5 +109,9 @@ def shift(image):
     return {"image": image + 100}
 
 
+def warmup(step, steps=2):
+    return min(1, (step + 1) / steps)
+
+
 def as_tuples(batch):
     return batch["image"], batch["label"]

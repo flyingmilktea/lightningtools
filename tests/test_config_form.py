@@ -745,6 +745,36 @@ def test_stage_in_defaults_and_on_the_command_line(tmp_path):
         run("staged", tmp_path, "stage=sgd")
 
 
+WARMUP = (
+    "+scheduler={_target_: torch.optim.lr_scheduler.LambdaLR, lr_lambda: "
+    "{_target_: toy.warmup, _partial_: true%s}}"
+)
+
+
+@pytest.mark.parametrize(("extra", "steps"), [("", 2), (", steps: 4", 4)])
+def test_function_of_a_scheduler_can_be_saved(fit, load_config, tmp_path, extra, steps):
+    cfg = load_config("classifier", WARMUP % extra, "+scheduler_interval=step")
+    _, trainer = train(fit, cfg, max_epochs=0)
+
+    trainer.save_checkpoint(tmp_path / "last.ckpt")
+
+    (rate,) = trainer.lr_scheduler_configs[0].scheduler.get_last_lr()
+    assert rate == pytest.approx(cfg.optimizer.lr / steps)
+
+
+def test_name_of_a_function_as_text(load_config):
+    cfg = load_config("classifier", "+scheduler_interval=step")
+    scheduler = {
+        "_target_": "torch.optim.lr_scheduler.LambdaLR",
+        "lr_lambda": "toy.warmup",
+    }
+    OmegaConf.update(cfg, "scheduler", scheduler, force_add=True)
+
+    with pytest.raises(Exception, match="'str' object is not callable") as error:
+        build_module(cfg).configure_optimizers()
+    assert "_partial_: true" in "".join(traceback.format_exception(error.value))
+
+
 def test_scheduler_interval_has_to_be_chosen(load_config):
     module = build_module(load_config("scheduler", "~scheduler_interval"))
 

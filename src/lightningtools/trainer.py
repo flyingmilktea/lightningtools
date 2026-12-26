@@ -13,6 +13,7 @@ from loguru import logger
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
+from lightningtools._notes import add_note
 from lightningtools.config import (
     make_plan,
 )
@@ -287,10 +288,11 @@ class BaseLightningModule(L.LightningModule):
             params = self.param_group
             if isinstance(params, dict):
                 params = params[name]
-            optimizer = config.optimizer([p for p in params if p.requires_grad])
+            params = [p for p in params if p.requires_grad]
+            optimizer = call_factory(config.optimizer, params)
             result.append({"optimizer": optimizer})
             if config.scheduler is not None:
-                scheduler = config.scheduler(optimizer)
+                scheduler = call_factory(config.scheduler, optimizer)
                 if isinstance(scheduler, ReduceLROnPlateau):
                     monitor = config.scheduler_monitor or DEFAULT_MONITOR
                     self.scheduler_monitors[scheduler] = monitor
@@ -405,6 +407,19 @@ class BaseLightningModule(L.LightningModule):
         if self.same_batch or len(set(order)) == 1:
             return "loss"
         return f"loss_{order[batch_idx % len(order)]}"
+
+
+def call_factory(factory: Callable[..., Any], argument: Any) -> Any:
+    try:
+        return factory(argument)
+    except Exception as error:
+        if "'str' object is not callable" in str(error):
+            add_note(
+                error,
+                "The config passes the name of a function as text. To pass the function, "
+                "use {_target_: my_project.function, _partial_: true}.",
+            )
+        raise
 
 
 def first_sample(batch: Any) -> Any:
