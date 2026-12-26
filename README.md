@@ -190,6 +190,9 @@ keep loading if modules keep their names.
 Other changes:
 
 - Training needs `lightningtools[train]`, and `ray` if used.
+- Old checkpoints with `NoamLR` contain an optimizer, which torch refuses to load.
+  `lightning_trainer` handles this. In your own script, call `trainer.fit` inside
+  `lightningtools.lr_schedulers.ignore_pickled_optimizers(path)`.
 - `reporter` is not a callback anymore. `BaseLightningModule` and `lightning_trainer` add the
   new one, otherwise use `ReporterCallback()`.
 - `nonechucks` and `hyperpyyaml` are not installed anymore, add them to your project if used.

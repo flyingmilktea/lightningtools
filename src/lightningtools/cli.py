@@ -24,6 +24,7 @@ from omegaconf import DictConfig, OmegaConf
 
 from lightningtools import ReporterCallback
 from lightningtools.data import DataModule
+from lightningtools.lr_schedulers import ignore_pickled_optimizers
 from lightningtools.trainer import build_module, load_pretrained_module
 
 
@@ -185,7 +186,8 @@ def main(cfg: DictConfig):
     if cfg.get("load_optimizer", False) or last_ckpt is None:
         lightning_module = build_module(cfg)
         lightning_module.set_config(cfg)
-        trainer.fit(lightning_module, dm, ckpt_path=last_ckpt)
+        with ignore_pickled_optimizers(last_ckpt):
+            trainer.fit(lightning_module, dm, ckpt_path=last_ckpt)
     else:
         lightning_module = load_pretrained_module(cfg)
         lightning_module.set_config(cfg)

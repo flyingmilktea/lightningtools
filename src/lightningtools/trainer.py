@@ -23,6 +23,7 @@ from lightningtools.config import (
     make_plan,
     make_plan_from_full_form,
 )
+from lightningtools.lr_schedulers import ignore_pickled_optimizers
 from lightningtools.pipeline import (
     INFERENCE,
     TOTAL,
@@ -450,7 +451,8 @@ def load_pretrained_module(
     match, since that means training would start from scratch.
     """
     module_cls, params = split_module_config(cfg)
-    module = module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=strict)
+    with ignore_pickled_optimizers(cfg.last_ckpt):
+        module = module_cls.load_from_checkpoint(cfg.last_ckpt, **params, strict=strict)
     if not strict:
         report_loaded_weights(cfg.last_ckpt, module)
     return module
