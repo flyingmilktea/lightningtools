@@ -83,8 +83,14 @@ def adapt_overrides(arguments):
     return [adapt_override(x) for x in without_null]
 
 
+def is_not_ad(record):
+    """Lightning recommends products of its company in every run."""
+    return "Tip: For seamless cloud" not in record.getMessage()
+
+
 def quiet_libraries():
     """Hydra shows the info messages of all libraries, such as each web request."""
+    logging.getLogger("lightning.pytorch.utilities.rank_zero").addFilter(is_not_ad)
     if logging.getLogger().level == logging.DEBUG:  # hydra.verbose=true
         return
     for name in ("httpx", "httpx2", "httpcore", "urllib3"):

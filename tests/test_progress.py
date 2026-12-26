@@ -86,6 +86,18 @@ def test_web_requests_are_hidden_unless_verbose(monkeypatch):
     assert request_logger.level == logging.WARNING
 
 
+def test_ads_of_lightning_are_hidden(monkeypatch, caplog):
+    messages = logging.getLogger("lightning.pytorch.utilities.rank_zero")
+    monkeypatch.setattr(messages, "filters", [])
+    quiet_libraries()
+
+    with caplog.at_level(logging.INFO, messages.name):
+        messages.info("💡 Tip: For seamless cloud logging, try installing [litlogger]")
+        messages.info("GPU available: True")
+
+    assert [x.getMessage() for x in caplog.records] == ["GPU available: True"]
+
+
 def test_unshuffled_ray_data_gives_a_warning(messages):
     dataset = SimpleNamespace(iter_torch_batches=lambda **options: iter(()))
 
