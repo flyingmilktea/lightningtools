@@ -157,7 +157,7 @@ def test_stage_changes_only_what_it_sets(load_config):
 
 def test_stage_replaces_an_optimizer(tmp_path):
     log = run("classifier", tmp_path, "stage=sgd", "trainer.gradient_clip_val=0.5")
-    summary = re.sub(" +", " ", log)
+    summary = re.sub("[ │]+", " ", log)
     assert "stage sgd" in summary
     assert "optimizer SGD, lr 0.01" in summary
     assert "clipping gradient norm 0.5" in summary

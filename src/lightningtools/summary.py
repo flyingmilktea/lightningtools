@@ -1,10 +1,13 @@
 """Describes what a module is going to run, to notice settings that do not do what was meant."""
 
 import functools
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 import torch
+from rich.console import Console
+from rich.table import Table
+from rich.text import Text
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools.binding import BoundCall
@@ -144,11 +147,21 @@ def describe_exported(node: Node) -> str:
     return f"{node.name} with {name_of(node.sampler)}"
 
 
-def format_rows(rows: Iterable[tuple[str, list[str]]]) -> str:
-    rows = [(title.strip(), lines or ["none"]) for title, lines in rows]
-    width = max(len(title) for title, _ in rows)
-    return "\n".join(
-        f"{title if i == 0 else '':<{width}}  {line}"
-        for title, lines in rows
-        for i, line in enumerate(lines)
-    )
+def make_table(rows: Rows) -> Table:
+    """In the style of the model summary of lightning."""
+    table = Table(show_header=False)
+    table.add_column(style="bold magenta", no_wrap=True)
+    table.add_column()
+    for title, lines in rows:
+        # Text, since names in [] would be read as a style
+        text = Text("\n".join(lines)) if lines else Text("none", style="dim")
+        text.highlight_regex(r"  \(.*\)$", "dim italic")  # notes about a node or loss
+        table.add_row(title.strip(), text)
+    return table
+
+
+def print_run(module: Any, trainer: Any) -> None:
+    console = Console()
+    if not console.is_terminal:
+        console = Console(width=160)  # would be 80 in a file
+    console.print(make_table(describe_run(module, trainer)))

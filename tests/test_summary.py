@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 from conftest import ToyModule
 from hydra import compose, initialize_config_dir
-from loguru import logger
+from rich.console import Console
 
 from lightningtools.cli import adapt_overrides, build_data
 from lightningtools.loading import build_module
-from lightningtools.summary import describe_run
+from lightningtools.summary import describe_run, make_table
 
 PROJECT = Path(__file__).parent / "project"
 
@@ -20,14 +20,18 @@ PROJECT = Path(__file__).parent / "project"
 def summarize(fit, monkeypatch):
     monkeypatch.syspath_prepend(PROJECT)
 
-    def _summarize(name, *overrides, **options):
+    def _summarize(name, *overrides):
         with initialize_config_dir(str(PROJECT / "configs"), version_base="1.3"):
             cfg = compose(name, adapt_overrides(overrides))
-        messages: list[Any] = []
-        handler = logger.add(messages.append, format="{message}")
-        fit(build_module(cfg), datamodule=build_data(cfg), max_epochs=0, **options)
-        logger.remove(handler)
-        return "".join(messages).strip()
+        module: Any = build_module(cfg)
+        trainer = fit(module, datamodule=build_data(cfg), max_epochs=0)
+        rows = describe_run(module, trainer)
+        width = max(len(title.strip()) for title, _ in rows)
+        return "\n".join(
+            f"{title.strip() if i == 0 else '':<{width}}  {line}"
+            for title, lines in rows
+            for i, line in enumerate(lines or ["none"])
+        )
 
     return _summarize
 
@@ -86,8 +90,21 @@ def test_sampler_and_train_only_node(summarize):
     assert summary.endswith("velocity with euler")
 
 
-def test_off_without_model_summary(summarize):
-    assert summarize("classifier", enable_model_summary=False) == ""
+@pytest.mark.parametrize("enabled", [True, False])
+def test_table_is_printed(fit, capsys, enabled):
+    fit(ToyModule(), max_epochs=0, enable_model_summary=enabled)
+
+    output = capsys.readouterr().out
+    assert ("│ optimizer │ SGD, lr 0.01" in output) == enabled
+
+
+def test_names_in_brackets_are_not_styles():
+    console = Console(width=80)
+    with console.capture() as capture:
+        console.print(make_table([("loss", ["f(x=[bold]a)"]), ("metrics", [])]))
+
+    assert "│ loss    │ f(x=[bold]a) │" in capture.get()
+    assert "│ metrics │ none         │" in capture.get()
 
 
 def test_replaced_parts_of_a_subclass(fit):

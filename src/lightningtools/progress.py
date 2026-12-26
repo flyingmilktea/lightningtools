@@ -7,7 +7,7 @@ import torch
 from lightning.pytorch.callbacks import Callback, ModelSummary
 from loguru import logger
 
-from lightningtools.summary import describe_run, format_rows
+from lightningtools.summary import print_run
 
 
 class ConsoleResults(Callback):
@@ -31,8 +31,7 @@ class ConsoleResults(Callback):
         if trainer.is_global_zero and any(
             isinstance(callback, ModelSummary) for callback in trainer.callbacks
         ):
-            # on its own lines, also after the time and place of a log message
-            self.write("\n" + format_rows(describe_run(pl_module, trainer)), pl_module)
+            print_run(pl_module, trainer)
 
     def on_fit_end(self, trainer, pl_module):
         if trainer.ckpt_path is not None and not self.trained:

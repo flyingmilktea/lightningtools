@@ -88,16 +88,18 @@ Before training, a summary shows what is going to run. Check it after changing t
 things that are missing or are not what you meant:
 
 ```
-stage      none
-train      add_noise(image)  (train only)
-           encoder(x=image) → latent
-           decoder(x=latent) → reconstruction
-loss       mse: mse_loss(input=reconstruction, target=image)
-metrics    none
-optimizer  AdamW, lr 0.001
-scheduler  none
-clipping   none
-export     encoder → decoder
+┌───────────┬───────────────────────────────────────────────────────┐
+│ stage     │ none                                                  │
+│ train     │ add_noise(image)  (train only)                        │
+│           │ encoder(x=image) → latent                             │
+│           │ decoder(x=latent) → reconstruction                    │
+│ loss      │ mse: mse_loss(input=reconstruction, target=image)     │
+│ metrics   │ none                                                  │
+│ optimizer │ AdamW, lr 0.001                                       │
+│ scheduler │ none                                                  │
+│ clipping  │ none                                                  │
+│ export    │ encoder → decoder                                     │
+└───────────┴───────────────────────────────────────────────────────┘
 ```
 
 The table above it has the parameters and FLOPs of each module. FLOPs are those of one training
