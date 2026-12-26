@@ -16,8 +16,8 @@ from lightningtools.pipeline import (
     VALIDATION,
     Loss,
     LossSet,
+    Node,
     Pipeline,
-    Step,
 )
 
 # used in the names of metrics when there is only one
@@ -70,8 +70,8 @@ def as_function(fn: Any) -> Callable[..., Any]:
     return fn
 
 
-def make_step(item: Mapping[str, Any], modules: Mapping[str, torch.nn.Module]) -> Step:
-    """An item calls a method of a module, forward by default, or else the function fn.
+def make_node(item: Mapping[str, Any], modules: Mapping[str, torch.nn.Module]) -> Node:
+    """A node calls a method of a module, forward by default, or else the function fn.
     With a module, fn can also be the path of a function that takes it as first argument.
     That is for modules of other libraries, which cannot get new methods.
     """
@@ -80,10 +80,10 @@ def make_step(item: Mapping[str, Any], modules: Mapping[str, torch.nn.Module]) -
     names = {k: item.pop(k) for k in ("inputs", "output") if k in item}
     if module is None:
         if fn is None:
-            raise ValueError(f"pipeline item {item | names} needs `module` or `fn`.")
+            raise ValueError(f"pipeline node {item | names} needs `module` or `fn`.")
         fn = as_function(fn)
         name = getattr(fn, "__name__", type(fn).__name__)
-        return Step(BoundCall(name, fn, **names), **item)
+        return Node(BoundCall(name, fn, **names), **item)
     if module not in modules:
         raise ValueError(f"{module} in a pipeline is not one of {sorted(modules)}.")
     target = modules[module]
@@ -91,7 +91,7 @@ def make_step(item: Mapping[str, Any], modules: Mapping[str, torch.nn.Module]) -
         target = functools.partial(as_function(fn), target)
     elif fn is not None and fn != "forward":
         target = getattr(target, fn)
-    return Step(BoundCall(module, target, **names), **item)
+    return Node(BoundCall(module, target, **names), **item)
 
 
 def make_losses(
@@ -161,7 +161,7 @@ def make_plan(
         wrong = [k for k, v in modules.items() if not isinstance(v, torch.nn.Module)]
         reject(wrong or not modules, f"model needs modules by name, check {wrong}.")
     extra = [k for k, v in shortcut.items() if v is not None]
-    reject(extra, f"{extra} belong to the items of `pipeline` when it is used.")
+    reject(extra, f"{extra} belong to the nodes of `pipeline` when it is used.")
 
     reserved = sorted({VALIDATION, INFERENCE} & set(optimizers))
     reject(reserved, f"{reserved} cannot be names of optimizers.")
@@ -175,13 +175,13 @@ def make_plan(
             reject(not config.get(key), f"`{where}{key}` is missing or empty.")
         plan.order += [name] * config.pop("repeat", 1)
         plan.pipelines[name] = Pipeline(
-            [make_step(item, params) for item in config.pop("pipeline")]
+            [make_node(item, params) for item in config.pop("pipeline")]
         )
         prefix = "loss" if len(optimizers) == 1 else f"loss_{name}"
         plan.losses[name] = LossSet(make_losses(config.pop("loss"), modules, prefix))
         plan.optimizers[name] = OptimizerConfig(**config)
-    for item in plan.pipelines.values():
-        item.optimizer_names = plan.order
+    for training_pipeline in plan.pipelines.values():
+        training_pipeline.optimizer_names = plan.order
 
     first = plan.order[0]
     plan.losses[VALIDATION] = LossSet(plan.losses[first].losses)
@@ -191,9 +191,9 @@ def make_plan(
     reject(clash, f"{sorted(clash)} are both a loss and a metric, rename one.")
 
     if inference is not None:
-        plan.inference = Pipeline([make_step(item, params) for item in inference])
+        plan.inference = Pipeline([make_node(item, params) for item in inference])
     elif len(plan.pipelines) == 1:
-        plan.inference = Pipeline(plan.pipelines[first].steps)
+        plan.inference = Pipeline(plan.pipelines[first].nodes)
     plan.param_group = group_parameters(plan, modules)
     return plan
 
@@ -236,11 +236,11 @@ def make_plan_from_full_form(model, lossfuncs, order, train_stage) -> Plan:
         methods[name] = item["methods"]
         buffers.update(item.get("buffers", {}))
 
-    def make_full_step(module, fn, **options):
-        return Step(BoundCall(module, methods[module][fn]), **options)
+    def make_full_node(module, fn, **options):
+        return Node(BoundCall(module, methods[module][fn]), **options)
 
     pipelines = {
-        name: Pipeline([make_full_step(**item) for item in items], order)
+        name: Pipeline([make_full_node(**item) for item in items], order)
         for name, items in model["pipelines"][train_stage].items()
     }
     losses = {}
@@ -271,7 +271,7 @@ def make_plan_from_full_form(model, lossfuncs, order, train_stage) -> Plan:
         pipelines=pipelines,
         losses=losses,
         order=order,
-        inference=Pipeline([make_full_step(**x) for x in model["inference_pipeline"]]),
+        inference=Pipeline([make_full_node(**x) for x in model["inference_pipeline"]]),
         param_group=param_group,
         buffers=buffers,
     )

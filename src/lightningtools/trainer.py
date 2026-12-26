@@ -78,7 +78,7 @@ class BaseLightningModule(L.LightningModule):
         """
         model is a module, or a dict of modules by name.
 
-        pipeline has the steps of training in order, each with module (or fn for a plain
+        pipeline has the nodes of training in order, each with module (or fn for a plain
         function), inputs and output. A single module only needs inputs and output.
         inference is the same for inference, and defaults to pipeline.
 

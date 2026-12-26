@@ -39,8 +39,8 @@ class OverwriteWarnings:
                 logger.warning(f"{name} replaces `{key}`, which {hint}")
 
 
-class Step:
-    """One item of a pipeline.
+class Node:
+    """One entry of a pipeline, which calls a module or function.
 
     Skipped until start_step, if cond is false, or if another optimizer than
     enabled_optim is active. overwrite silences the warning for replaced values.
@@ -103,10 +103,10 @@ def explain_missing(error, skipped):
 
 
 class Pipeline:
-    """Runs steps in order. Each one sees the batch and all previous outputs."""
+    """Runs nodes in order. Each one sees the batch and all previous outputs."""
 
-    def __init__(self, steps: Iterable[Step], optimizer_names: Sequence[str] = ()):
-        self.steps = list(steps)
+    def __init__(self, nodes: Iterable[Node], optimizer_names: Sequence[str] = ()):
+        self.nodes = list(nodes)
         self.optimizer_names = optimizer_names
         self.warnings = OverwriteWarnings()
         self.skipped: dict[str, str] = {}
@@ -120,19 +120,19 @@ class Pipeline:
         context = {"step": step, "optimizer_idx": optimizer_idx}
         outputs: dict[str, Any] = {}
         self.skipped = {}
-        for item in self.steps:
-            if reason := item.skip_reason(step, optimizer):
-                self.skipped[item.name] = reason
+        for node in self.nodes:
+            if reason := node.skip_reason(step, optimizer):
+                self.skipped[node.name] = reason
                 continue
             values = batch | outputs | context
             try:
-                result = item(values)
+                result = node(values)
             except MissingInputError as error:
                 raise explain_missing(error, self.skipped) from None
-            if not item.overwrite:
+            if not node.overwrite:
                 self.warnings.check(
-                    item.name,
-                    [key for key in result if not item.reads(key)],
+                    node.name,
+                    [key for key in result if not node.reads(key)],
                     values,
                     "it does not take as input. Set `overwrite: true` if intended.",
                 )

@@ -302,7 +302,7 @@ def make_module(**overrides) -> Any:
     [
         ({"loss": None}, "`loss` is missing"),
         ({"pipeline": None}, "`pipeline` is missing"),
-        ({"output": "y"}, "belong to the items of `pipeline`"),
+        ({"output": "y"}, "belong to the nodes of `pipeline`"),
         ({"pipeline": [{"module": "c"}]}, r"c in a pipeline is not one of"),
         ({"pipeline": [{"output": "y"}]}, "needs `module` or `fn`"),
         ({"model": {"a": 1}}, r"check \['a'\]"),

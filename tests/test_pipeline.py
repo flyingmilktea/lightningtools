@@ -5,7 +5,7 @@ import torch
 from loguru import logger
 
 from lightningtools.binding import BoundCall, MissingInputError
-from lightningtools.pipeline import Loss, LossSet, Pipeline, Step, check_batch
+from lightningtools.pipeline import Loss, LossSet, Node, Pipeline, check_batch
 
 
 @pytest.fixture
@@ -16,8 +16,8 @@ def messages():
     logger.remove(handler)
 
 
-def step(fn, name="step", inputs=None, output=None, **options):
-    return Step(BoundCall(name, fn, inputs, output), **options)
+def node(fn, name="step", inputs=None, output=None, **options):
+    return Node(BoundCall(name, fn, inputs, output), **options)
 
 
 def test_partial_keeps_later_arguments():
@@ -40,7 +40,7 @@ def test_inputs_can_name_only_some_arguments():
 
 
 def test_augmentation_overwrites_without_warning(messages):
-    pipeline = Pipeline([step(lambda image: {"image": image * 2})])
+    pipeline = Pipeline([node(lambda image: {"image": image * 2})])
 
     assert pipeline(image=1) == {"image": 2}
     assert messages == []
@@ -51,22 +51,22 @@ def test_accidental_overwrite_warns_once(messages):
         return {"mel": z}
 
     for _ in range(2):
-        pipeline = Pipeline([step(decoder, "decoder")])
+        pipeline = Pipeline([node(decoder, "decoder")])
         pipeline(z=1, mel=2)
         pipeline(z=1, mel=2)
 
     assert [m for m in messages if m.startswith("decoder replaces `mel`")] == messages
     assert len(messages) == 2
 
-    Pipeline([step(decoder, overwrite=True)])(z=1, mel=2)
+    Pipeline([node(decoder, overwrite=True)])(z=1, mel=2)
     assert len(messages) == 2
 
 
 def test_missing_input_mentions_skipped_steps():
     pipeline = Pipeline(
         [
-            step(lambda x: {"z": x}, "encoder", start_step=100),
-            step(lambda z: {"y": z}, "decoder"),
+            node(lambda x: {"z": x}, "encoder", start_step=100),
+            node(lambda z: {"y": z}, "decoder"),
         ]
     )
 
@@ -107,7 +107,7 @@ def test_loss_can_start_later():
 
 def test_freeze_and_step_as_input():
     layer = torch.nn.Linear(1, 1)
-    pipeline = Pipeline([step(lambda x, step: {"y": layer(x), "s": step}, freeze=True)])
+    pipeline = Pipeline([node(lambda x, step: {"y": layer(x), "s": step}, freeze=True)])
 
     outputs = pipeline(x=torch.ones(1, 1), step=3)
 

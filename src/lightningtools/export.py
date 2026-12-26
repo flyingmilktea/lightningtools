@@ -35,8 +35,8 @@ Modules = Mapping[str, torch.nn.Module]
 Values = dict[str, Any]
 
 
-class Step(torch.nn.Module):
-    """One pipeline item as a module, holding only the given submodules."""
+class ExportedNode(torch.nn.Module):
+    """One node of a pipeline as a module, holding only the given submodules."""
 
     def __init__(self, call: BoundCall, modules: Modules):
         super().__init__()
@@ -69,10 +69,10 @@ def describe_sampler(sampler: Any) -> dict[str, Any] | None:
     return {"target": import_path(fn, f"sampler {sampler}"), "kwargs": kwargs}
 
 
-def record_step(
+def record_node(
     call: BoundCall, sampler: Callable[..., Any] | None, values: Values
 ) -> tuple[Values, list[Values]]:
-    """Run a step. Also returns the inputs of the first call of its network, for each set
+    """Run a node. Also returns the inputs of the first call of its network, for each set
     of names it is called with. A cache for example is only passed from the second call on.
     """
     recorded: dict[frozenset[str], Values] = {}
@@ -104,7 +104,7 @@ def dynamic_shapes(name: str, value: Any, dims: Iterable[int], is_first: bool) -
     return tree_map(shape, value)
 
 
-def trace_step(
+def trace_node(
     call: BoundCall,
     modules: Modules,
     inputs: Values,
@@ -118,7 +118,7 @@ def trace_step(
 
     def trace(modules):
         return torch.export.export(
-            Step(call, modules).eval(),
+            ExportedNode(call, modules).eval(),
             (inputs,),
             dynamic_shapes=(shapes,),
             strict=False,  # the default since torch 2.7
@@ -126,12 +126,12 @@ def trace_step(
 
     program = trace(modules)
     # everything registered gets saved, so trace again with only modules that are used
-    used_nodes = {
+    used_inputs = {
         n.name for n in program.graph.nodes if n.op == "placeholder" and n.users
     }
     signature = program.graph_signature
     weights = signature.inputs_to_parameters | signature.inputs_to_buffers
-    used = {weights[k].split(".")[1] for k in used_nodes if k in weights}
+    used = {weights[k].split(".")[1] for k in used_inputs if k in weights}
     if used == set(modules):
         return program
     return trace({k: v for k, v in modules.items() if k in used})
@@ -149,7 +149,7 @@ def export_graphs(
     programs = []
     for i, inputs in enumerate(variants):
         try:
-            program = trace_step(call, modules, inputs, dynamic, is_first=i == 0)
+            program = trace_node(call, modules, inputs, dynamic, is_first=i == 0)
         except Exception as error:
             add_note(
                 error,
@@ -216,7 +216,7 @@ def export_pipeline(
     dynamic maps names of inputs, including those of networks inside samplers, to the
     dimensions that can change size. Defaults to the first one, the batch.
 
-    fallback has names of steps to save as weights instead of a graph. Those need the
+    fallback has names of nodes to save as weights instead of a graph. Those need the
     code of their model to run. configs has the hydra config of each module by name.
     """
     if not hasattr(torch.export.Dim, "DYNAMIC"):
@@ -226,21 +226,21 @@ def export_pipeline(
         raise FileExistsError(f"{path} is not empty.")
     module = module.cpu().eval()
     # start_step no longer matters after training
-    used = [step for step in module.inference_pipeline.steps if step.cond]
-    if unknown := set(fallback) - {step.name for step in used}:
+    used = [node for node in module.inference_pipeline.nodes if node.cond]
+    if unknown := set(fallback) - {node.name for node in used}:
         raise ValueError(
             f"{sorted(unknown)} in fallback are not one of {[x.name for x in used]}."
         )
-    steps = []
+    exported = []
     outputs: Values = {}
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp, torch.random.fork_rng():
         tmp = Path(tmp)
         torch.manual_seed(0)
-        for i, step in enumerate(used):
-            name, call, prefix = step.name, step.call, f"{i}_{step.name}"
-            described = {"name": name, "sampler": describe_sampler(step.sampler)}
-            result, variants = record_step(call, step.sampler, example | outputs)
+        for i, node in enumerate(used):
+            name, call, prefix = node.name, node.call, f"{i}_{node.name}"
+            described = {"name": name, "sampler": describe_sampler(node.sampler)}
+            result, variants = record_node(call, node.sampler, example | outputs)
             outputs |= result
             if name in fallback:
                 described |= export_weights(name, call, configs or {}, tmp, prefix)
@@ -249,17 +249,17 @@ def export_pipeline(
                 described |= export_graphs(
                     name, call, modules, variants, dynamic or {}, tmp, prefix
                 )
-            steps.append(described)
+            exported.append(described)
         manifest = {
             "format": FORMAT_VERSION,
             "torch": torch.__version__,
-            "steps": steps,
+            "steps": exported,  # former name of nodes, part of the format
         }
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
         torch.manual_seed(0)
         assert_same_outputs(outputs, load(tmp)(**example))
         shutil.copytree(tmp, path, dirs_exist_ok=True)
-    logger.info(f"exported {[step['name'] for step in steps]} to {path}")
+    logger.info(f"exported {[node['name'] for node in exported]} to {path}")
 
 
 def get_model_configs(cfg: DictConfig) -> dict[str, Any]:

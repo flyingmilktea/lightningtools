@@ -59,7 +59,7 @@ batch and the outputs of the model, unless `inputs` says otherwise.
 | Use several optimizers, as in a GAN | `optimizers` | [gan.yaml](tests/project/configs/gan.yaml) |
 | Train in stages | a file in `configs/stage` | [adversarial.yaml](tests/project/configs/stage/adversarial.yaml) |
 
-Items of a pipeline also take `freeze`, `start_step`, `cond` and `overwrite`, and losses take
+Each entry of a pipeline is a node. Nodes also take `freeze`, `start_step`, `cond` and `overwrite`, and losses take
 `scale` and `start_step`. With `optimizers`, `repeat: 5` gives one of them 5 turns in a row,
 and `same_batch: true` at the top level runs all of them on every batch.
 
@@ -186,7 +186,7 @@ logits = pipeline(image=images)["logits"]
 ```
 
 Set a sampler for models that run in a loop, or write your own as a function, see
-[samplers.py](src/lightningtools/samplers.py). It goes next to `model`, or on an item of
+[samplers.py](src/lightningtools/samplers.py). It goes next to `model`, or on a node of
 `inference`:
 
 ```yaml
@@ -208,7 +208,7 @@ export:
   # dimensions that can change size, defaults to only the first one
   dynamic:
     tokens: [0, 1]
-  # steps that torch.export cannot handle. Saves weights, and needs the model code to run
+  # nodes that torch.export cannot handle. Saves weights, and needs the model code to run
   fallback: [decoder]
 ```
 
@@ -249,7 +249,7 @@ keep loading if modules keep their names.
 | Old | New |
 | --- | --- |
 | `lightning_module.model.modules` | `model`, with modules by name instead of factories |
-| `methods` | `fn: name_of_method` in items of a pipeline, `forward` by default |
+| `methods` | `fn: name_of_method` in nodes of a pipeline, `forward` by default |
 | `pipelines`, `loss_functions`, `loss_sets` | `pipeline` and `loss`, in `optimizers` if there are several |
 | `inference_pipeline` | `inference` |
 | `param_group`, `optimizer_order`, `configure_optimizers` | `optimizers`, with `params` and `repeat` |

@@ -60,12 +60,12 @@ class ExportedNetwork:
     def __init__(
         self,
         path: str | Path,
-        step: Mapping[str, Any],
+        node: Mapping[str, Any],
         device: str | torch.device | None,
     ):
-        self.step = step
+        self.node = node
         self.graphs: list[tuple[list[str], Callable[..., Any]]] = []
-        for item in step["programs"]:
+        for item in node["programs"]:
             program: Any = torch.export.load(Path(path) / item["file"])
             if device is not None:
                 # does not exist in versions of torch that can still be used to train
@@ -76,7 +76,7 @@ class ExportedNetwork:
             # are not dynamic are checked separately, also without guards
             options: dict[str, Any] = {}
             if "check_guards" in inspect.signature(program.module).parameters:
-                options["check_guards"] = len(step["programs"]) == 1
+                options["check_guards"] = len(node["programs"]) == 1
             graph = program.module(**options)
             self.graphs.append((item["inputs"], graph))
         # the one that uses the most inputs is preferred
@@ -91,39 +91,39 @@ class ExportedNetwork:
             inputs, _ = self.graphs[-1]
             missing = [name for name in inputs if name not in values]
             raise MissingInputError(
-                f"{self.step['name']} needs {missing}, but only {sorted(values)} are "
+                f"{self.node['name']} needs {missing}, but only {sorted(values)} are "
                 "available."
             )
-        ignored = (set(self.step["accepts"]) & set(values)) - set(inputs)
+        ignored = (set(self.node["accepts"]) & set(values)) - set(inputs)
         if ignored:
             raise ValueError(
-                f"{self.step['name']} was exported without {sorted(ignored)}. Export it "
+                f"{self.node['name']} was exported without {sorted(ignored)}. Export it "
                 "with an example that uses them."
             )
         return graph({name: values[name] for name in inputs})
 
 
 def load_weights(
-    path: str | Path, step: Mapping[str, Any], device: str | torch.device | None
+    path: str | Path, node: Mapping[str, Any], device: str | torch.device | None
 ) -> BoundCall:
-    """A step that was not exported as a graph, needs its original code."""
-    if step["target"] is not None:
-        return BoundCall(step["name"], load_object(step["target"]), **step["wiring"])
-    module = build(step["config"])
-    weights = torch.load(Path(path) / step["file"], "cpu", weights_only=True)
+    """A node that was not exported as a graph, needs its original code."""
+    if node["target"] is not None:
+        return BoundCall(node["name"], load_object(node["target"]), **node["wiring"])
+    module = build(node["config"])
+    weights = torch.load(Path(path) / node["file"], "cpu", weights_only=True)
     module.load_state_dict(weights)
     module.eval()
     if device is not None:
         module.to(device)
-    if "." in step["fn"]:
-        fn = partial(load_object(step["fn"]), module)
+    if "." in node["fn"]:
+        fn = partial(load_object(node["fn"]), module)
     else:
-        fn = module if step["fn"] == "forward" else getattr(module, step["fn"])
-    return BoundCall(step["name"], fn, **step["wiring"])
+        fn = module if node["fn"] == "forward" else getattr(module, node["fn"])
+    return BoundCall(node["name"], fn, **node["wiring"])
 
 
 class InferencePipeline:
-    """Runs exported steps in order. Each step sees the inputs and all previous outputs."""
+    """Runs exported nodes in order. Each one sees the inputs and all previous outputs."""
 
     def __init__(
         self,
@@ -131,16 +131,16 @@ class InferencePipeline:
         manifest: Mapping[str, Any],
         device: str | torch.device | None = None,
     ):
-        self.steps: list[tuple[Callable[..., Any], Callable[..., Any] | None]] = []
-        for step in manifest["steps"]:
-            load_network = ExportedNetwork if "programs" in step else load_weights
-            network = load_network(path, step, device)
-            self.steps.append((network, load_sampler(step["sampler"])))
+        self.nodes: list[tuple[Callable[..., Any], Callable[..., Any] | None]] = []
+        for node in manifest["steps"]:
+            load_network = ExportedNetwork if "programs" in node else load_weights
+            network = load_network(path, node, device)
+            self.nodes.append((network, load_sampler(node["sampler"])))
 
     @torch.no_grad()
     def __call__(self, /, **inputs: Any) -> dict[str, Any]:
         outputs: dict[str, Any] = {}
-        for network, sampler in self.steps:
+        for network, sampler in self.nodes:
             values = inputs | outputs
             if sampler is None:
                 outputs |= network(**values)
