@@ -64,7 +64,8 @@ loss:
 
 | To | Add | Example |
 | --- | --- | --- |
-| Schedule the learning rate | `scheduler`, `scheduler_interval`, and `scheduler_monitor` for `ReduceLROnPlateau` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
+| Schedule the learning rate | `scheduler`, with `scheduler_interval` set to `step` or `epoch`, or `scheduler_monitor` for `ReduceLROnPlateau` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
+| Clip gradients | `gradient_clip_val` in `trainer`, which limits their norm | |
 | Chain several modules | names in `model`, and `pipeline` | [chain.yaml](tests/project/configs/chain.yaml) |
 | Train diffusion or flow matching | `inference` with a sampler | [flow.yaml](tests/project/configs/flow.yaml) |
 | Generate tokens | `sampler` | [ar.yaml](tests/project/configs/ar.yaml) |
@@ -80,6 +81,49 @@ To log the learning rate, add
 Each run writes to a new folder, `outputs/<date>/<time>`: metrics in `metrics.csv`, the
 checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `valid/`, or
 with `train_` and the name of the optimizer, which is `main` if there is only one.
+
+Before training, a summary shows what is going to run. Check it after changing the config, for
+things that are missing or are not what you meant:
+
+```
+stage      none
+train      add_noise(image)  (train only)
+           encoder(x=image) → latent
+           decoder(x=latent) → reconstruction
+loss       mse: mse_loss(input=reconstruction, target=image)
+metrics    none
+optimizer  AdamW, lr 0.001
+scheduler  none
+clipping   none
+export     encoder → decoder
+```
+
+`enable_model_summary: false` in `trainer` turns it off.
+
+### From a training loop
+
+| In your loop | In the config |
+| --- | --- |
+| `for image, label in loader` | `data`, with `names: [image, label]` |
+| Preparing a batch | `transform` in `data`, or a node with `fn` in `pipeline` to run it on the GPU |
+| Augmentation | A node with `train_only: true` |
+| `model(x)` | `model`, `inputs` and `output`, or `pipeline` |
+| `loss = a + 0.1 * b` | An entry in `loss` for each, with `scale: 0.1` |
+| `optimizer.step()`, `loss.backward()` | `optimizer` |
+| `clip_grad_norm_(parameters, 1.0)` | `gradient_clip_val: 1.0` in `trainer` |
+| `scheduler.step()` after each batch | `scheduler` and `scheduler_interval: step` |
+| `scheduler.step()` after each epoch | `scheduler` and `scheduler_interval: epoch` |
+| Accuracy in the validation loop | `metrics` |
+| `torch.save` | Nothing, see [Stopping and resuming](#stopping-and-resuming) |
+
+A function as an argument, such as for `LambdaLR`, needs `_partial_: true`:
+
+```yaml
+scheduler:
+  _target_: torch.optim.lr_scheduler.LambdaLR
+  lr_lambda: {_target_: my_project.warmup, _partial_: true}   # def warmup(step): ...
+scheduler_interval: step
+```
 
 ### Pipelines
 
@@ -186,7 +230,7 @@ data:
 `train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, ray
 datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
 to 255, which needs `pillow`. `transform` is a function applied to each batch. All other
-options go to the loader.
+options go to the loader, such as `batch_size` and `num_workers`.
 
 A sample that fails to load is skipped with a warning, so the batch gets smaller. If a whole
 batch fails, the one next to it is used twice. Training stops when more than 100 samples fail,
