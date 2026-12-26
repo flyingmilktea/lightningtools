@@ -74,6 +74,7 @@ class BaseLightningModule(L.LightningModule):
         optimizers: Mapping[str, Any] | None = None,
         same_batch: bool = False,
         raise_eval_errors: bool = False,
+        print_results: bool = False,
     ):
         """
         model is a module, or a dict of modules by name.
@@ -91,6 +92,8 @@ class BaseLightningModule(L.LightningModule):
 
         raise_eval_errors stops training when inference or log_eval fails in validation,
         instead of only logging the error.
+
+        print_results prints a line with the results of each validation.
 
         lossfuncs, optimizer_order and train_stage belong to the old form of the config,
         which still works but will be removed.
@@ -145,6 +148,7 @@ class BaseLightningModule(L.LightningModule):
         self.gradient_clip_val = gradient_clip_val
         self.same_batch = same_batch
         self.raise_eval_errors = raise_eval_errors
+        self.print_results = print_results
         # names of optimizers in the order they take turns, repeated if set to
         self.optimizer_order: list[str] = plan.order
         self.optimizer_configs = plan.optimizers
@@ -381,7 +385,11 @@ class BaseLightningModule(L.LightningModule):
             logger.error(e)
 
     def configure_callbacks(self):
-        return [RichModelSummary(max_depth=4), ReporterCallback(), ConsoleResults()]
+        return [
+            RichModelSummary(max_depth=4),
+            ReporterCallback(),
+            ConsoleResults(self.print_results),
+        ]
 
     def name_of_loss(self, batch_idx: int) -> str:
         """Name of the total loss of this batch in the progress bar."""

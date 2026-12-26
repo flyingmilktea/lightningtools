@@ -9,15 +9,17 @@ from loguru import logger
 
 
 class ConsoleResults(Callback):
-    """Keeps the total loss in the progress bar and prints results after validation, or
-    after each epoch if there is no validation. BaseLightningModule adds it itself.
+    """Keeps the total loss in the progress bar. With print_results, also prints a line
+    after validation, or after each epoch if there is no validation. BaseLightningModule
+    adds it itself.
     """
 
     # seconds between updates of a loss, since reading it makes the GPU finish its work
     refresh_every = 0.5
 
-    def __init__(self):
+    def __init__(self, print_results: bool = False):
         super().__init__()
+        self.print_results = print_results
         self.last_update: dict[str, float] = {}
 
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
@@ -50,7 +52,7 @@ class ConsoleResults(Callback):
             for name, value in trainer.callback_metrics.items()
             if name.startswith(prefix)
         }
-        if not metrics or not trainer.is_global_zero:
+        if not self.print_results or not metrics or not trainer.is_global_zero:
             return
         results = ", ".join(f"{k} {float(v):.4g}" for k, v in metrics.items())
         message = (

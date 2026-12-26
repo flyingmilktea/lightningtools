@@ -37,7 +37,8 @@ def adapt_override(argument):
     allow = in the path of a checkpoint. Hydra rejects both.
     """
     if not re.match(
-        r"(last_ckpt|load_optimizer|seed)=|(trainer|ray|export)\.", argument
+        r"(last_ckpt|load_optimizer|seed|print_results)=|(trainer|ray|export)\.",
+        argument,
     ):
         return argument
     key, _, value = argument.partition("=")

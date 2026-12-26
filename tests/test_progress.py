@@ -20,7 +20,9 @@ def messages():
 
 
 def test_validation_results_are_printed_every_epoch(fit, messages):
-    fit(ToyModule(), val=True, max_epochs=2, num_sanity_val_steps=1)
+    module = ToyModule()
+    module.print_results = True
+    fit(module, val=True, max_epochs=2, num_sanity_val_steps=1)
 
     results = [x for x in messages if x.startswith("epoch")]
     assert len(results) == 2
@@ -29,11 +31,19 @@ def test_validation_results_are_printed_every_epoch(fit, messages):
 
 
 def test_training_results_are_printed_without_validation(fit, messages):
-    fit(ToyModule(), max_epochs=2)
+    module = ToyModule()
+    module.print_results = True
+    fit(module, max_epochs=2)
 
     results = [x for x in messages if x.startswith("epoch")]
     assert len(results) == 2
     assert "train_g/loss" in results[0]
+
+
+def test_results_are_not_printed_by_default(fit, messages):
+    fit(ToyModule(), val=True)
+
+    assert not [x for x in messages if x.startswith("epoch")]
 
 
 @pytest.mark.parametrize(

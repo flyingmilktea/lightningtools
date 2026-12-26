@@ -92,6 +92,11 @@ datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of in
 to 255, which needs `pillow`. `transform` is a function applied to each batch. All other
 options go to the loader.
 
+### Console output
+
+The progress bar shows the loss. Set `print_results: true`, also as `print_results=true` on the
+command line, to print a line with the results of each validation.
+
 ### Your own LightningModule
 
 ```yaml
