@@ -36,6 +36,31 @@ class Collate:
         return batch if self.transform is None else self.transform(batch)
 
 
+class NameValues:
+    """Turns batches of tuples into a dict, then applies transform."""
+
+    def __init__(
+        self, names: str | Iterable[str], transform: Callable[[Any], Any] | None = None
+    ):
+        self.names = [names] if isinstance(names, str) else list(names)
+        self.transform = transform
+        if len(set(self.names)) != len(self.names):
+            raise ValueError(f"names of data has duplicates, got {self.names}.")
+
+    def __call__(self, batch: Any) -> Any:
+        if isinstance(batch, Mapping):
+            raise ValueError(  # noqa: TRY004
+                f"batches already have the names {sorted(batch)}, remove `names` of data."
+            )
+        values = batch if isinstance(batch, (tuple, list)) else [batch]
+        if len(values) != len(self.names):
+            raise ValueError(
+                f"names of data has {self.names}, but batches have {len(values)} values."
+            )
+        result = dict(zip(self.names, values))
+        return result if self.transform is None else self.transform(result)
+
+
 class TransformedLoader:
     """Applies transform to each batch of an iterable that cannot do so itself."""
 
@@ -104,7 +129,9 @@ def make_loader(
         )
     if isinstance(dataset, DataLoader):
         if transform is not None:
-            raise ValueError("transform cannot be added to a finished DataLoader.")
+            raise ValueError(
+                "names and transform cannot be added to a finished DataLoader."
+            )
         return dataset
     if hasattr(dataset, "iter_torch_batches"):
         loader = dataset.iter_torch_batches(**options)
@@ -147,7 +174,10 @@ class DataModule(L.LightningDataModule):
     """
     train and val are Hugging Face datasets (also streaming), PyTorch datasets, ray
     datasets or a finished DataLoader. Training data is shuffled, except for ray where it
-    needs local_shuffle_buffer_size. transform is applied to each batch.
+    needs local_shuffle_buffer_size.
+
+    names is for datasets that return tuples, with a name for each value. transform is
+    applied to each batch, after names.
 
     Up to skip_errors samples that fail to load are skipped with a warning, 100 by default.
     0 turns it off. Not for streaming and ray datasets, where any error stops the run.
@@ -167,6 +197,7 @@ class DataModule(L.LightningDataModule):
         *,
         train_dataloader: Mapping[str, Any] | None = None,
         val_dataloader: Mapping[str, Any] | None = None,
+        names: str | Iterable[str] | None = None,
         transform: Callable[[Any], Any] | None = None,
         **options: Any,
     ):
@@ -177,7 +208,7 @@ class DataModule(L.LightningDataModule):
             self.train_datasets = [train]
         self.train_dataset = self.train_datasets[0]
         self.val_dataset = val
-        self.transform = transform
+        self.transform = transform if names is None else NameValues(names, transform)
         self.train_options = options | dict(train_dataloader or {})
         self.val_options = options | dict(val_dataloader or {})
         if "local_shuffle_buffer_size" not in self.train_options and any(

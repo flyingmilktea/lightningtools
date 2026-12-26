@@ -172,8 +172,13 @@ def __getitem__(self, index):
     return {"image": self.images[index], "label": self.labels[index]}
 ```
 
-For datasets that return tuples, such as those of torchvision, use `transform` to name the
-values of a batch: `def name_values(batch): return {"image": batch[0], "label": batch[1]}`.
+For datasets that return tuples, such as those of torchvision, name the values in the config:
+
+```yaml
+data:
+  train: {_target_: my_project.Digits}
+  names: [image, label]
+```
 
 `train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, ray
 datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0

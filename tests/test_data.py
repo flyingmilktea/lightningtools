@@ -352,3 +352,40 @@ def test_old_data_config_is_rejected():
 
     with pytest.raises(ValueError, match="the config has no `data`"):
         check_config(config)
+
+
+class Tuples(torch.utils.data.Dataset):
+    def __len__(self):
+        return 4
+
+    def __getitem__(self, index):
+        return torch.ones(2) * index, index
+
+
+def double(batch):
+    return batch | {"image": batch["image"] * 2}
+
+
+def test_names_for_tuples():
+    data = DataModule(
+        Tuples(), Tuples(), names=["image", "label"], transform=double, batch_size=2
+    )
+
+    batch = list(data.val_dataloader())[1]
+
+    assert batch["image"].tolist() == [[4, 4], [6, 6]]
+    assert batch["label"].tolist() == [2, 3]
+
+
+@pytest.mark.parametrize(
+    ("dataset", "names", "error"),
+    [
+        (Tuples(), ["image"], "but batches have 2 values"),
+        (ToyDataset(), ["image"], r"already have the names \['x'\]"),
+    ],
+)
+def test_names_that_do_not_fit(dataset, names, error):
+    data = DataModule(dataset, dataset, names=names)
+
+    with pytest.raises(ValueError, match=error):
+        next(iter(data.val_dataloader()))

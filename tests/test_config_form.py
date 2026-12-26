@@ -688,7 +688,7 @@ def test_train_only_node_with_a_new_name(load_config):
 def test_batch_that_is_not_a_dict(fit, load_config):
     cfg = load_config("classifier", "+data.transform=toy.as_tuples")
 
-    with pytest.raises(TypeError, match=r"has to be a dict .* not a tuple.*transform"):
+    with pytest.raises(TypeError, match=r"has to be a dict .* not a tuple.*names: "):
         train(fit, cfg)
 
 
