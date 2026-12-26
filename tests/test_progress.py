@@ -2,10 +2,11 @@ import logging
 from types import SimpleNamespace
 from typing import Any
 
+import lightning as L
 import pytest
 import torch
-from conftest import ToyModule
-from lightning.pytorch.callbacks import Callback
+from conftest import ToyDataset, ToyModule
+from lightning.pytorch.callbacks import Callback, ModelSummary, RichModelSummary
 from loguru import logger
 
 from lightningtools.cli import quiet_libraries
@@ -110,3 +111,25 @@ def test_progress_bar_ends_with_the_last_loss(fit, names):
     bar: Any = trainer.progress_bar_callback
     shown = bar.get_metrics(trainer, module)
     assert {name: shown[name] for name in losses} == losses
+
+
+@pytest.mark.parametrize(
+    ("options", "depths"),
+    [
+        ({}, [4]),
+        ({"callbacks": [RichModelSummary(max_depth=2)]}, [2]),
+        ({"enable_model_summary": False}, []),
+    ],
+)
+def test_model_summary_of_the_user_is_kept(tmp_path, options, depths):
+    trainer: Any = L.Trainer(
+        accelerator="cpu",
+        max_epochs=1,
+        logger=False,
+        default_root_dir=tmp_path,
+        **options,
+    )
+    trainer.fit(ToyModule(), torch.utils.data.DataLoader(ToyDataset()))
+
+    found = [x._max_depth for x in trainer.callbacks if isinstance(x, ModelSummary)]
+    assert found == depths

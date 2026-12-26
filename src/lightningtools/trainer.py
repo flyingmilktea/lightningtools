@@ -8,7 +8,7 @@ from typing import Any
 import lightning as L
 import munch
 import torch
-from lightning.pytorch.callbacks import RichModelSummary
+from lightning.pytorch.callbacks import ModelSummary, RichModelSummary
 from loguru import logger
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
@@ -378,11 +378,18 @@ class BaseLightningModule(L.LightningModule):
             logger.error(e)
 
     def configure_callbacks(self):
-        return [
-            RichModelSummary(max_depth=4),
-            ReporterCallback(),
-            ConsoleResults(self.print_results),
-        ]
+        """Leaves out those the trainer has, since lightning warns about replacing them."""
+        callbacks: list[Any] = [ConsoleResults(self.print_results)]
+        present = [] if self._trainer is None else self.trainer.callbacks  # ty: ignore
+        if not any(isinstance(callback, ReporterCallback) for callback in present):
+            callbacks.append(ReporterCallback())
+        summaries = [x for x in present if isinstance(x, ModelSummary)]
+        for summary in summaries:
+            if summary._max_depth == 1:  # the default
+                summary._max_depth = 4
+        if self._trainer is None:
+            callbacks.append(RichModelSummary(max_depth=4))
+        return callbacks
 
     def name_of_loss(self, batch_idx: int) -> str:
         """Name of the total loss of this batch in the progress bar."""
