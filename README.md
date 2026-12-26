@@ -83,7 +83,8 @@ main config, then select one with
 lightning_trainer stage=finetune last_ckpt=pretrain.ckpt
 ```
 
-Changing `_target_` of an optimizer in a stage keeps its other old arguments.
+When a stage changes a `_target_`, for example to another optimizer, the arguments of the old
+one are dropped. Set the ones to keep again.
 
 ### Data
 

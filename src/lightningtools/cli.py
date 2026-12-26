@@ -25,6 +25,7 @@ from omegaconf import DictConfig, OmegaConf
 from lightningtools import ReporterCallback
 from lightningtools.data import DataModule
 from lightningtools.lr_schedulers import ignore_pickled_optimizers
+from lightningtools.stages import drop_replaced_arguments
 from lightningtools.trainer import build_module, load_pretrained_module
 
 
@@ -65,6 +66,7 @@ def hydra_entry_point(run):
     @functools.wraps(run)
     def quiet_run(cfg):
         quiet_libraries()
+        drop_replaced_arguments(cfg)
         return run(cfg)
 
     @functools.wraps(run)

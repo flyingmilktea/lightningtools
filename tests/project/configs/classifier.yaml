@@ -6,4 +6,4 @@ loss:
   ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
 metrics:
   accuracy: toy.accuracy
-optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05}
+optimizer: {_target_: torch.optim.AdamW, _partial_: true, lr: 0.05, betas: [0.9, 0.99]}

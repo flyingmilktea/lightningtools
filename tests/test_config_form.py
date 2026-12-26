@@ -16,6 +16,7 @@ from omegaconf import OmegaConf
 from lightningtools.cli import adapt_override, build_data, check_config
 from lightningtools.export import export_pipeline
 from lightningtools.runtime import load
+from lightningtools.stages import drop_arguments
 from lightningtools.trainer import (
     BaseLightningModule,
     build_module,
@@ -141,6 +142,37 @@ def test_stage_changes_only_what_it_sets(load_config):
     (config,) = module.configure_optimizers()
     assert config["optimizer"].defaults["lr"] == 1e-5
     assert isinstance(config["optimizer"], torch.optim.AdamW)
+
+
+def test_stage_replaces_an_optimizer(tmp_path):
+    log = run("classifier", tmp_path, "stage=sgd")
+    assert "is now torch.optim.SGD, without ['betas'] of torch.optim.AdamW" in log
+
+
+BASE = {
+    "optimizer": {"_target_": "a", "_partial_": True, "lr": 1, "betas": [1], "eps": 2}
+}
+
+
+@pytest.mark.parametrize(
+    ("stage", "overrides", "expected"),
+    [
+        # restated arguments are kept, also with the same value
+        ({"_target_": "b", "lr": 1}, (), {"lr": 1}),
+        ({"_target_": "b"}, ("optimizer.eps",), {"eps": 2}),
+        ({"_target_": "a", "lr": 1}, (), {"lr": 1, "betas": [1], "eps": 2}),
+        ({"lr": 1}, (), {"lr": 1, "betas": [1], "eps": 2}),
+    ],
+)
+def test_drop_arguments(stage, overrides, expected):
+    stage = {"optimizer": stage}
+    config: Any = OmegaConf.merge(BASE, stage)
+    OmegaConf.set_struct(config, True)
+
+    drop_arguments(config, BASE, stage, overrides)
+
+    target = stage["optimizer"].get("_target_", "a")
+    assert config.optimizer == {"_target_": target, "_partial_": True} | expected
 
 
 PLATEAU = (
