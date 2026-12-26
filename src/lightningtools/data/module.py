@@ -10,7 +10,14 @@ from loguru import logger
 from omegaconf import ListConfig
 from torch.utils.data import DataLoader, IterableDataset, default_collate
 
+from lightningtools.data.skipping import (
+    SkippingCollate,
+    SkippingDataset,
+    SkippingLoader,
+)
+
 SHUFFLE_BUFFER = 10000
+SKIP_ERRORS = 100
 
 
 class Collate:
@@ -78,7 +85,23 @@ def make_loader(
 
     options are arguments of DataLoader, or of iter_torch_batches for ray datasets.
     Streaming datasets also take shuffle_buffer, the number of samples to shuffle among.
+    Datasets with an index also take skip_errors, the number of samples that may fail to
+    load before it is an error.
     """
+    can_skip = not (
+        isinstance(dataset, (DataLoader, IterableDataset))
+        or hasattr(dataset, "iter_torch_batches")
+        or is_huggingface(dataset, "IterableDataset")
+    )
+    skip_errors = options.pop("skip_errors", SKIP_ERRORS if can_skip else 0)
+    if skip_errors is True:
+        skip_errors = SKIP_ERRORS
+    if skip_errors and not can_skip:
+        raise ValueError(
+            "skip_errors does not work with streaming datasets, ray datasets or a finished "
+            f"DataLoader, got {type(dataset).__name__}. Use train_dataloader or "
+            "val_dataloader to set it for only one of the two."
+        )
     if isinstance(dataset, DataLoader):
         if transform is not None:
             raise ValueError("transform cannot be added to a finished DataLoader.")
@@ -114,7 +137,10 @@ def make_loader(
         loader.epoch = epoch
         return loader
     options.setdefault("shuffle", train)
-    return DataLoader(dataset, **options)
+    if not skip_errors:
+        return DataLoader(dataset, **options)
+    options["collate_fn"] = SkippingCollate(options["collate_fn"])
+    return SkippingLoader(SkippingDataset(dataset, skip_errors), **options)
 
 
 class DataModule(L.LightningDataModule):
@@ -122,6 +148,9 @@ class DataModule(L.LightningDataModule):
     train and val are Hugging Face datasets (also streaming), PyTorch datasets, ray
     datasets or a finished DataLoader. Training data is shuffled, except for ray where it
     needs local_shuffle_buffer_size. transform is applied to each batch.
+
+    Up to skip_errors samples that fail to load are skipped with a warning, 100 by default.
+    0 turns it off. Not for streaming and ray datasets, where any error stops the run.
 
     Other arguments such as batch_size are passed on to the loader. train_dataloader and
     val_dataloader are for arguments that differ between the two.

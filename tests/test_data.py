@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 import torch
 from conftest import ToyDataset, ToyModule
+from loguru import logger
+from torch.utils.data import default_collate, default_convert
 
 from lightningtools.callbacks import SwitchDataLoaderScheduler
 from lightningtools.data import DataModule, make_loader
@@ -217,3 +219,133 @@ def test_transform_works_with_ray_datasets():
 def test_training_data_is_set_once(arguments):
     with pytest.raises(ValueError, match="either train or train_dataset"):
         DataModule(**arguments)
+
+
+class BrokenDataset(ToyDataset):
+    """Each sample is its index, and those in broken raise an error."""
+
+    def __init__(self, broken, size=20):
+        self.broken = set(broken)
+        self.size = size
+
+    def __len__(self):
+        return self.size
+
+    def __getitem__(self, index):
+        if index in self.broken:
+            raise OSError(f"cannot read file {index}")
+        return {"x": torch.full((4,), float(index)), "label": index}
+
+
+@pytest.fixture
+def warnings():
+    messages: list[str] = []
+    handler = logger.add(
+        lambda m: messages.append(m.record["message"]), level="WARNING"
+    )
+    yield messages
+    logger.remove(handler)
+
+
+@pytest.mark.parametrize("num_workers", [0, 2])
+def test_samples_that_fail_are_skipped_by_default(warnings, num_workers):
+    loader = make_loader(
+        BrokenDataset([3, 7]), batch_size=5, num_workers=num_workers, transform=scale_x
+    )
+
+    for _ in range(2):  # they are only reported once
+        assert labels(loader) == [i for i in range(20) if i not in (3, 7)]
+
+    assert warnings == [
+        f"skipped sample {i}, OSError: cannot read file {i}" for i in (3, 7)
+    ]
+
+
+def scale_x(batch):
+    return batch | {"x": batch["x"] / 10}
+
+
+def test_too_many_failures_are_an_error():
+    loader = make_loader(BrokenDataset([1, 2, 3]), batch_size=2, skip_errors=2)
+
+    with pytest.raises(RuntimeError, match=r"(?s)more than 2 samples.*read file 3"):
+        list(loader)
+
+
+def test_dataset_where_everything_fails_is_an_error():
+    loader = make_loader(BrokenDataset(range(20)), batch_size=2)
+
+    with pytest.raises(RuntimeError, match=r"(?s)every sample failed.*read file 19"):
+        list(loader)
+
+
+@pytest.mark.parametrize("off", [0, None, False])
+def test_skipping_can_be_turned_off(off):
+    with pytest.raises(OSError, match="cannot read file 3"):
+        list(make_loader(BrokenDataset([3]), batch_size=2, skip_errors=off))
+
+
+@pytest.mark.parametrize("batch_size", [1, None])
+def test_empty_batches_are_replaced(batch_size):
+    loader: Any = make_loader(
+        BrokenDataset([0, 1, 5, 19]),
+        batch_size=batch_size,
+        collate_fn=default_collate if batch_size else default_convert,
+    )
+
+    found = [int(batch["label"]) for batch in loader]
+
+    assert found == [2, 2, 2, 3, 4, 4, *range(6, 19), 18]
+    assert len(found) == len(loader)
+
+
+@pytest.mark.parametrize("options", [{}, {"overfit_batches": 20}])
+def test_validates_when_the_last_batch_fails(fit, options):
+    dataset = BrokenDataset([19])
+    datamodule = DataModule(train=dataset, val=dataset, batch_size=1)
+
+    trainer = fit(ToyModule(), datamodule=datamodule, max_epochs=1, **options)
+
+    assert trainer.global_step == 20
+    assert "valid/loss" in trainer.callback_metrics
+
+
+def test_errors_in_collate_and_transform_are_not_skipped():
+    def fail(batch):
+        raise ValueError("bug in transform")
+
+    with pytest.raises(ValueError, match="bug in transform"):
+        list(make_loader(BrokenDataset([]), batch_size=2, transform=fail))
+
+
+def test_huggingface_image_that_cannot_be_read(digits, warnings):
+    import datasets
+
+    rows = digits.cast_column("image", datasets.Image(decode=False)).to_list()
+    rows[3]["image"] = {"bytes": b"not an image", "path": None}
+    dataset = datasets.Dataset.from_list(rows, features=digits.features)
+
+    assert labels(make_loader(dataset, batch_size=5)) == [
+        i for i in range(100) if i != 3
+    ]
+    assert len(warnings) == 1
+    assert "skipped sample 3, UnidentifiedImageError" in warnings[0]
+
+
+def test_skip_errors_is_rejected_where_it_does_not_work(digits):
+    ray, loader = FakeRayDataset("ray", []), torch.utils.data.DataLoader(ToyDataset())
+    for dataset in (ray, loader, digits.to_iterable_dataset()):
+        with pytest.raises(ValueError, match="skip_errors does not work"):
+            make_loader(dataset, skip_errors=5)
+        make_loader(dataset, skip_errors=0)
+
+
+def test_skip_errors_can_differ_for_validation():
+    dataset = BrokenDataset([3])
+    datamodule = DataModule(
+        train=dataset, val=dataset, batch_size=2, val_dataloader={"skip_errors": 0}
+    )
+
+    assert len(labels(datamodule.train_dataloader())) == 19
+    with pytest.raises(OSError, match="cannot read file 3"):
+        labels(datamodule.val_dataloader())

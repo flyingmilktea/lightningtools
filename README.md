@@ -93,6 +93,12 @@ datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of in
 to 255, which needs `pillow`. `transform` is a function applied to each batch. All other
 options go to the loader.
 
+A sample that fails to load is skipped with a warning, so the batch gets smaller. If a whole
+batch fails, the one next to it is used twice. Training stops when more than 100 samples fail,
+counted separately for training and validation. Change the limit with `skip_errors`, or set it
+to 0 to stop at the first error. This does not work for streaming and ray datasets or a finished
+`DataLoader`, where any error stops the run. Errors in `collate_fn` and `transform` always do.
+
 ### Console output
 
 The progress bar shows the loss. Set `print_results: true`, also as `print_results=true` on the
@@ -273,6 +279,7 @@ Other changes:
 - `reporter` is not a callback anymore. `BaseLightningModule` and `lightning_trainer` add the
   new one, otherwise use `ReporterCallback()`.
 - `nonechucks` and `hyperpyyaml` are not installed anymore, add them to your project if used.
+- `safe` of `DataModule` is replaced by `skip_errors`, which is on by default.
 
 ## Setup
 
