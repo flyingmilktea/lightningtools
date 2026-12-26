@@ -4,8 +4,8 @@ import pytest
 import torch
 from conftest import ToyModule
 
-from lightningtools.scheduler import DynamicWarmerScheduler
-from lightningtools.utils import NoamLR
+from lightningtools.callbacks import DynamicWarmerScheduler
+from lightningtools.lr_schedulers import NoamLR
 
 
 def test_step_schedulers_follow_their_optimizer(fit):
@@ -118,3 +118,26 @@ def test_warmer_reads_old_checkpoints():
     )
 
     assert module.g.weight_factor == 0.7
+
+
+@pytest.mark.parametrize(
+    ("mode", "low", "high"),
+    [("increase_when_above", 0.5, 2.0), ("increase_when_below", 2.0, 0.5)],
+)
+def test_dynamic_warmer_mode(mode, low, high):
+    warmer = DynamicWarmerScheduler("weight", "loss", 2.0, 0.5, 10, 0.1, mode=mode)
+
+    assert warmer.get_value(1.0, 5, 0) == low
+    assert warmer.get_value(1.0, 15, 0) == high
+
+
+def test_dynamic_warmer_rejects_unknown_mode():
+    with pytest.raises(ValueError, match="increase_when_above"):
+        DynamicWarmerScheduler("weight", "loss", 2.0, 0.5, 10, 0.1, mode="up")
+
+
+def test_former_import_paths_still_work():
+    from lightningtools import scheduler, utils
+
+    assert scheduler.DynamicWarmerScheduler is DynamicWarmerScheduler
+    assert utils.NoamLR is NoamLR

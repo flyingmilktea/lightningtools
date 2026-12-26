@@ -6,8 +6,8 @@ import pytest
 import torch
 from conftest import ToyDataset, ToyModule
 
+from lightningtools.callbacks import SwitchDataLoaderScheduler
 from lightningtools.data import DataModule, make_loader
-from lightningtools.scheduler import SwitchDataLoaderScheduler
 
 
 class FakeRayDataset:
