@@ -1,4 +1,5 @@
 import csv
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -21,9 +22,9 @@ print(sorted(training & set(sys.modules)))
 """
 
 
-def run(*args, cwd):
+def run(*args, cwd, launcher=()):
     result = subprocess.run(
-        [sys.executable, *args],
+        [*launcher, sys.executable, *args],
         check=False,
         cwd=cwd,
         timeout=120,
@@ -43,6 +44,8 @@ def trained(tmp_path_factory):
         f"hydra.run.dir={path}",
         "+trainer.accelerator=cpu",
         cwd=PROJECT,
+        # ray starts its workers differently below uv run
+        launcher=["uv", "run", "--no-sync"] if shutil.which("uv") else [],
     )
     return path
 

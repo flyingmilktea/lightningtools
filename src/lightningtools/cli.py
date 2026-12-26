@@ -118,6 +118,9 @@ def hydra_entry_point(run):
         if str(Path.cwd()) not in sys.path and "" not in sys.path:
             sys.path.insert(0, str(Path.cwd()))
         os.environ["HYDRA_MAIN_MODULE"] = "__main__"
+        # below uv run, ray would start workers with uv too, which fails in a subfolder of the
+        # project. ray reads this when it is imported, which the config can do
+        os.environ.setdefault("RAY_ENABLE_UV_RUN_RUNTIME_ENV", "0")
         hydra.main(
             config_path=str(Path.cwd() / "configs"),
             config_name="config",
