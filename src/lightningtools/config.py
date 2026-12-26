@@ -32,6 +32,7 @@ class OptimizerConfig:
     optimizer: Any = None
     scheduler: Any = None
     scheduler_interval: str = "epoch"
+    scheduler_monitor: str | None = None  # only for ReduceLROnPlateau
     params: list | None = None  # names of modules, or None for everything
 
 
@@ -127,6 +128,7 @@ def make_plan(
     optimizer: Callable[..., Any] | None = None,
     scheduler: Callable[..., Any] | None = None,
     scheduler_interval: str | None = None,
+    scheduler_monitor: str | None = None,
     optimizers: Mapping[str, Any] | None = None,
 ) -> Plan:
     single = {
@@ -135,6 +137,7 @@ def make_plan(
         "optimizer": optimizer,
         "scheduler": scheduler,
         "scheduler_interval": scheduler_interval,
+        "scheduler_monitor": scheduler_monitor,
     }
     shortcut = {"inputs": inputs, "output": output, "sampler": sampler}
     optimizers = drop_null(optimizers)

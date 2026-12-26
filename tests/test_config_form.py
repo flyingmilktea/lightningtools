@@ -143,6 +143,42 @@ def test_stage_changes_only_what_it_sets(load_config):
     assert isinstance(config["optimizer"], torch.optim.AdamW)
 
 
+PLATEAU = (
+    "+scheduler={_target_:torch.optim.lr_scheduler.ReduceLROnPlateau,_partial_:true,"
+    "patience:0,threshold:1000,threshold_mode:abs,factor:0.1}"
+)
+
+
+@pytest.mark.parametrize(
+    ("monitor", "options", "steps"),
+    [
+        (None, {}, 2),
+        # follows each validation, not each epoch
+        (None, {"val_check_interval": 0.5}, 4),
+        (None, {"check_val_every_n_epoch": 2}, 1),
+        ("train_main/loss", {}, 2),
+        ("train_main/loss", {"limit_val_batches": 0}, 2),
+    ],
+)
+def test_plateau_scheduler_from_config(fit, load_config, monitor, options, steps):
+    overrides = [PLATEAU] + ([f"+scheduler_monitor={monitor}"] if monitor else [])
+    options = {"num_sanity_val_steps": 1, "max_epochs": 2} | options
+    cfg = load_config("classifier", *overrides)
+    _, trainer = train(fit, cfg, **options)
+
+    (config,) = trainer.lr_scheduler_configs
+    assert config.scheduler.last_epoch == steps
+    # the first value is always the best so far
+    lr = cfg.optimizer.lr * 0.1 ** (steps - 1)
+    assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(lr)
+
+
+def test_plateau_scheduler_with_unknown_monitor(fit, load_config):
+    cfg = load_config("classifier", PLATEAU, "+scheduler_monitor=valid/typo")
+    with pytest.raises(ValueError, match="valid/typo, which is not one of"):
+        train(fit, cfg)
+
+
 def test_null_removes_an_optimizer_and_a_loss(load_config):
     module = build_module(
         load_config("vocoder", "stage=adversarial", "optimizers.g.loss.adv=null")

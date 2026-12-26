@@ -52,7 +52,7 @@ batch and the outputs of the model, unless `inputs` says otherwise.
 
 | To | Add | Example |
 | --- | --- | --- |
-| Schedule the learning rate | `scheduler`, `scheduler_interval` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
+| Schedule the learning rate | `scheduler`, `scheduler_interval`, and `scheduler_monitor` for `ReduceLROnPlateau` | [scheduler.yaml](tests/project/configs/scheduler.yaml) |
 | Chain several modules | names in `model`, and `pipeline` | [chain.yaml](tests/project/configs/chain.yaml) |
 | Train diffusion or flow matching | `inference` with a sampler | [flow.yaml](tests/project/configs/flow.yaml) |
 | Generate tokens | `sampler` | [ar.yaml](tests/project/configs/ar.yaml) |

@@ -36,6 +36,7 @@ from lightningtools.progress import ConsoleResults
 from lightningtools.utils import detach_any
 
 TARGET = "lightningtools.trainer.BaseLightningModule"
+DEFAULT_MONITOR = "valid/loss"
 
 
 class ParentReference:
@@ -72,6 +73,7 @@ class BaseLightningModule(L.LightningModule):
         metrics: Mapping[str, Any] | None = None,
         scheduler: Callable[..., Any] | None = None,
         scheduler_interval: str | None = None,
+        scheduler_monitor: str | None = None,
         optimizers: Mapping[str, Any] | None = None,
         same_batch: bool = False,
         raise_eval_errors: bool = False,
@@ -86,6 +88,7 @@ class BaseLightningModule(L.LightningModule):
 
         loss and metrics map names to functions. optimizer is a function from parameters
         to an optimizer, and scheduler from an optimizer to a scheduler.
+        ReduceLROnPlateau follows scheduler_monitor, by default valid/loss.
 
         optimizers replaces pipeline, loss, optimizer and scheduler when there are
         several, with one of each by name. They take turns on batches, or all run on
@@ -110,6 +113,7 @@ class BaseLightningModule(L.LightningModule):
             "metrics": metrics,
             "scheduler": scheduler,
             "scheduler_interval": scheduler_interval,
+            "scheduler_monitor": scheduler_monitor,
             "optimizers": optimizers,
         }
         if is_full_form(model):
@@ -158,6 +162,8 @@ class BaseLightningModule(L.LightningModule):
         self.pipelines: dict[str, Pipeline | None] = dict(plan.pipelines)
         self.pipelines[INFERENCE] = plan.inference
         self.warnings = OverwriteWarnings()
+        # names of metrics that ReduceLROnPlateau follows, for those stepped here
+        self.scheduler_monitors: dict[ReduceLROnPlateau, str] = {}
         self.module_names = list(plan.modules)
         for name, module in plan.modules.items():
             if hasattr(BaseLightningModule, name) or name in vars(self):
@@ -330,14 +336,49 @@ class BaseLightningModule(L.LightningModule):
             optimizer = config.optimizer([p for p in params if p.requires_grad])
             result.append({"optimizer": optimizer})
             if config.scheduler is not None:
+                scheduler = config.scheduler(optimizer)
+                if isinstance(scheduler, ReduceLROnPlateau):
+                    monitor = config.scheduler_monitor or DEFAULT_MONITOR
+                    self.scheduler_monitors[scheduler] = monitor
+                elif config.scheduler_monitor is not None:
+                    raise ValueError("scheduler_monitor is only for ReduceLROnPlateau.")
                 result[-1]["lr_scheduler"] = {
-                    "scheduler": config.scheduler(optimizer),
+                    "scheduler": scheduler,
                     "interval": config.scheduler_interval,
                 }
         return result
 
     def on_train_epoch_end(self):
         self.step_lr_schedulers("epoch", self.current_epoch)
+        self.step_plateau_schedulers(after_validation=False)
+
+    def on_validation_end(self):
+        if self.trainer.state.fn == "fit" and not self.trainer.sanity_checking:
+            self.step_plateau_schedulers(after_validation=True)
+
+    def step_plateau_schedulers(self, after_validation: bool) -> None:
+        """Whenever the metric they follow has a new value. Lightning discards the monitor
+        set in configure_optimizers, so subclasses that override it either add the scheduler
+        to scheduler_monitors or step it themselves.
+        """
+        metrics = self.trainer.callback_metrics
+        for config in self.trainer.lr_scheduler_configs:
+            scheduler: Any = config.scheduler
+            monitor = self.scheduler_monitors.get(scheduler)
+            if monitor is None:
+                continue
+            is_trained_on = monitor.startswith("train_")
+            if after_validation != (
+                self.trainer.enable_validation and not is_trained_on
+            ):
+                continue
+            if monitor in metrics:
+                self.lr_scheduler_step(scheduler, metrics[monitor])
+            elif metrics:
+                raise ValueError(
+                    f"ReduceLROnPlateau follows {monitor}, which is not one of "
+                    f"{sorted(metrics)}. Set scheduler_monitor."
+                )
 
     def step_lr_schedulers(
         self,
@@ -346,8 +387,7 @@ class BaseLightningModule(L.LightningModule):
         optimizer: torch.optim.Optimizer | None = None,
     ) -> None:
         """Lightning leaves schedulers to the user under manual optimization.
-        Follows the interval and frequency set in configure_optimizers. ReduceLROnPlateau
-        has to be stepped by the subclass, since lightning discards its monitor.
+        Follows the interval and frequency set in configure_optimizers.
         """
         for config in self.trainer.lr_scheduler_configs:
             if config.interval != interval or (current_idx + 1) % config.frequency:
