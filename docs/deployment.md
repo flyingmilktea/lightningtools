@@ -31,6 +31,8 @@ sampler:
   cache: cache  # optional, an output that the network takes back for the next token
 ```
 
+Exporting needs torch 2.6 or newer, and 2.10 with a `cache`.
+
 Arguments of a sampler without a default, such as `noise`, are values of the batch or of nodes
 before it. Those with a default, such as `steps`, are settings. They are only set in the config,
 even if the batch has a value with the same name. For an input that is optional, add `**kwargs`

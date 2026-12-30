@@ -19,6 +19,9 @@ from lightningtools.trainer import BaseLightningModule
 needs_export = pytest.mark.skipif(
     not hasattr(torch.export.Dim, "DYNAMIC"), reason="export needs torch 2.6"
 )
+needs_cache_export = pytest.mark.skipif(
+    torch.__version__ < "2.10", reason="export with a cache needs torch 2.10"
+)
 needs_save_on_exception = pytest.mark.skipif(
     "save_on_exception" not in inspect.signature(ModelCheckpoint).parameters,
     reason="needs lightning 2.5.3",

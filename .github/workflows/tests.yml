@@ -19,6 +19,9 @@ jobs:
         run: uv run --no-sync pytest
   oldest-versions:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        torch: ["2.2.0", "2.6.0"]  # the oldest for training, and for export
     steps:
       - name: Check out Git repository
         uses: actions/checkout@v3
@@ -31,7 +34,7 @@ jobs:
         run: |
           uv pip install --resolution lowest-direct --torch-backend cpu \
             -e ".[train,ray]" --group dev --group examples \
-            lightning==2.4.0 wandb==0.17.0 # uv picks newer ones, to fit the packages that they need
+            torch==${{ matrix.torch }} lightning==2.4.0 wandb==0.17.0 # uv picks newer ones, to fit the packages that they need
       - name: Run tests
         run: uv run --no-sync pytest
 on:

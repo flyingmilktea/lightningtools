@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 import torch
-from conftest import needs_export
+from conftest import needs_cache_export, needs_export
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
@@ -167,7 +167,10 @@ class Random(torch.nn.Module):
 
 @pytest.mark.parametrize(
     ("model", "error"),
-    [(FixedBatch(), "marked .* as dynamic"), (Random(), "different results")],
+    [
+        (FixedBatch(), "marked .* as dynamic|Constraints violated"),
+        (Random(), "different results"),
+    ],
 )
 def test_wrong_export_leaves_nothing_behind(tmp_path, model, error):
     with pytest.raises(Exception, match=error):
@@ -273,6 +276,7 @@ def make_language_module(cache, **sampler_kwargs):
 CACHE_DIMS = {"tokens": [0, 1], "cache": [0, 1]}
 
 
+@needs_cache_export
 def test_autoregressive_with_cache(tmp_path):
     module = make_language_module("cache", max_new_tokens=6)
     example = {"prompt": torch.randint(20, (2, 5))}
@@ -291,7 +295,7 @@ def test_forgotten_cache_dimension_fails_on_export(tmp_path):
     module = make_language_module("cache", max_new_tokens=6)
     example = {"prompt": torch.randint(20, (2, 5))}
 
-    with pytest.raises(Exception, match="dynamic"):
+    with pytest.raises(Exception, match="dynamic|Expected input at"):
         export_pipeline(module, example, tmp_path / "deploy", {"tokens": [0, 1]})
     assert list(tmp_path.iterdir()) == []
 
