@@ -10,6 +10,7 @@ from hydra import compose, initialize_config_dir
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import Logger
 from lightning.pytorch.utilities.model_summary import ModelSummary
+from loguru import logger
 
 from lightningtools import reporter
 from lightningtools.cli import adapt_overrides
@@ -191,3 +192,11 @@ def load_config(monkeypatch):
             return compose(name, adapt_overrides(overrides))
 
     return _load_config
+
+
+@pytest.fixture
+def messages():
+    messages = []
+    handler = logger.add(messages.append, format="{message}")
+    yield messages
+    logger.remove(handler)

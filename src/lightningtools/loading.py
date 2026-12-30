@@ -97,11 +97,12 @@ def create(key: str, value: Any, **convert: Any) -> Any:
 
 
 def is_used(cfg: DictConfig, key: Any) -> bool:
-    """Whether other parts of the config refer to a key at the top level, as in ${loss}."""
+    """Whether other parts of the config seem to refer to a key at the top level, such as
+    ${loss}, ${..loss}, ${loss.ce} and ${resolver:loss}, but not ${other.loss}.
+    """
     config: Any = OmegaConf.to_container(cfg)
     others = str({k: v for k, v in config.items() if k != key})
-    # also ${..loss}, ${loss.ce} and ${resolver:loss}, but not ${other.loss}
-    return re.search(rf"\$\{{([\w.]+:|\.\.+)?{key}[.\[}}]", others) is not None
+    return re.search(rf"\$\{{[^}}]*(?<![\w.])(\.\.+)?{key}\b", others) is not None
 
 
 def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
@@ -119,9 +120,10 @@ def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
     elif unused := sorted(
         k for k in cfg if k in MODULE_KEYS - {"model"} and not is_used(cfg, k)
     ):
-        raise ValueError(
-            f"{unused} at the top level of the config are not used, since `model` is in "
-            "`lightning_module`. Move them there too."
+        # not an error, since is_used cannot find everything
+        logger.warning(
+            f"{unused} at the top level of the config do not seem to be used, since `model` "
+            "is in `lightning_module`. Move them there too."
         )
     clip = (cfg.get("trainer") or {}).get("gradient_clip_val")
     if clip is not None:

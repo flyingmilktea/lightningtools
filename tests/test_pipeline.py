@@ -2,7 +2,6 @@ from functools import partial
 
 import pytest
 import torch
-from loguru import logger
 
 from lightningtools.binding import BoundCall, MissingInputError
 from lightningtools.pipeline import (
@@ -13,14 +12,6 @@ from lightningtools.pipeline import (
     Pipeline,
     check_batch,
 )
-
-
-@pytest.fixture
-def messages():
-    messages = []
-    handler = logger.add(messages.append, format="{message}")
-    yield messages
-    logger.remove(handler)
 
 
 def node(fn, name="step", inputs=None, output=None, **options):

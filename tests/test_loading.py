@@ -242,15 +242,15 @@ lightning_module:
 """
 
 
-def test_settings_of_the_module_in_two_places():
+def test_settings_of_the_module_in_two_places(messages):
     cfg: Any = OmegaConf.create(MODULE_IN_ONE_PLACE)
     module: Any = build_module(cfg)
     assert module.model.in_features == 4
 
     cfg.print_results = True
     cfg.metrics = {"m": "torch.numel"}
-    with pytest.raises(ValueError, match=r"\['metrics', 'print_results'\] at the top"):
-        build_module(cfg)
+    build_module(cfg)
+    assert "['metrics', 'print_results'] at the top" in "".join(messages)
 
 
 def test_misspelled_setting_next_to_a_complete_module():
@@ -263,8 +263,10 @@ def test_misspelled_setting_next_to_a_complete_module():
         check_names(cfg)
 
 
-@pytest.mark.parametrize("path", ["${loss}", "${..loss}", "${oc.select:loss}"])
-def test_top_level_settings_can_be_referred_to(path):
+@pytest.mark.parametrize(
+    "path", ["${loss}", "${..loss}", "${ loss }", "${[loss]}", "${oc.select: loss}"]
+)
+def test_top_level_settings_can_be_referred_to(path, messages):
     text = """
     model: {_target_: torch.nn.Linear, in_features: 4, out_features: 1}
     loss: {l: torch.sum}
@@ -274,12 +276,11 @@ def test_top_level_settings_can_be_referred_to(path):
         model: ${model}
         inputs: {input: x}
         output: input
-        loss: PATH
+        loss: 'PATH'
         unrelated: ${other.metrics}
     """
     cfg: Any = OmegaConf.create(text.replace("PATH", path))
 
-    with pytest.raises(ValueError, match=r"^\['metrics'\] at the top level"):
-        split_module_config(cfg)
-    del cfg["metrics"]
     assert "l" in split_module_config(cfg)[1]["loss"]
+    (message,) = messages
+    assert message.startswith("['metrics'] at the top level")
