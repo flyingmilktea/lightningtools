@@ -75,15 +75,20 @@ class TransformedLoader:
 class StreamingLoader(DataLoader):
     """Tells the dataset which epoch it is, or it would repeat the same order.
 
-    Lightning only does this for samplers, which streaming datasets do not have.
+    Lightning only does this for samplers, which streaming datasets do not have. Without
+    get_epoch, every time it is iterated counts as an epoch. Lightning can do that several
+    times in the same one, such as when resuming with versions before 2.5.
     """
 
     epoch = 0
+    get_epoch: Callable[[], int] | None = None
 
     def __iter__(self):
         dataset: Any = self.dataset
         if hasattr(dataset, "set_epoch"):
-            dataset.set_epoch(self.epoch)
+            dataset.set_epoch(
+                self.epoch if self.get_epoch is None else self.get_epoch()
+            )
         self.epoch += 1
         return super().__iter__()
 
@@ -101,7 +106,7 @@ def make_loader(
     *,
     train: bool = False,
     transform: Callable[[Any], Any] | None = None,
-    epoch: int = 0,
+    get_epoch: Callable[[], int] | None = None,
     rank: int = 0,
     world_size: int = 1,
     **options: Any,
@@ -161,7 +166,7 @@ def make_loader(
     options["collate_fn"] = Collate(options.get("collate_fn"), transform)
     if streaming:
         loader = StreamingLoader(dataset, **options)
-        loader.epoch = epoch
+        loader.get_epoch = get_epoch
         return loader
     if options.get("sampler") is None and options.get("batch_sampler") is None:
         options.setdefault("shuffle", train)
@@ -230,10 +235,10 @@ class DataModule(L.LightningDataModule):
         self, dataset: Any, options: Mapping[str, Any], train: bool
     ) -> Iterable[Any]:
         trainer = self.trainer
-        progress = {}
+        progress: dict[str, Any] = {}
         if trainer is not None:
             progress = {
-                "epoch": trainer.current_epoch,
+                "get_epoch": lambda: trainer.current_epoch,
                 "rank": trainer.global_rank,
                 "world_size": trainer.world_size,
             }

@@ -4,7 +4,7 @@ import lightning as L
 import pytest
 import torch
 import wandb
-from conftest import RecordingLogger, ToyDataset, ToyModule, needs_newer_lightning
+from conftest import RecordingLogger, ToyDataset, ToyModule
 from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from loguru import logger
 
@@ -126,9 +126,10 @@ def test_missing_callback_warns_once(fit):
     assert sum("ReporterCallback" in str(w.message) for w in warnings) == 1
 
 
-@needs_newer_lightning  # others only say `Expected a parent`
 def test_reporter_is_not_a_callback_anymore():
-    with pytest.raises(AttributeError, match="ReporterCallback"):
+    # before lightning 2.5, it fails earlier with a message of its own
+    message = "ReporterCallback|Expected a parent"
+    with pytest.raises((AttributeError, ValueError), match=message):
         make_trainer(callbacks=[reporter]).fit(ToyModule(), make_loader())
 
 

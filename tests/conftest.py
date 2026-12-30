@@ -22,8 +22,9 @@ needs_save_on_exception = pytest.mark.skipif(
     "save_on_exception" not in inspect.signature(ModelCheckpoint).parameters,
     reason="needs lightning 2.5.3",
 )
-needs_newer_lightning = pytest.mark.skipif(
-    not hasattr(ModelSummary, "total_flops"), reason="lightning is too old"
+needs_flops = pytest.mark.skipif(
+    not hasattr(ModelSummary, "total_flops"),
+    reason="lightning is too old to count FLOPs",
 )
 
 ROOT = Path(__file__).parent.parent
