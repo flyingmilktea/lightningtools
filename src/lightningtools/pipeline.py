@@ -1,7 +1,7 @@
 """Pipelines and losses, wired by the names of values."""
 
 import inspect
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from typing import Any
 
@@ -49,9 +49,8 @@ class OverwriteWarnings:
 class Node:
     """One entry of a pipeline, which calls a module or function.
 
-    Skipped until start_step, if cond is false, or if another optimizer than
-    enabled_optim is active. With train_only, it is also skipped in validation,
-    inference and export.
+    Skipped until start_step, or if cond is false. With train_only, it is also skipped in
+    validation, inference and export.
     overwrite silences the warning for replaced values.
     """
 
@@ -59,9 +58,8 @@ class Node:
         self,
         call: BoundCall,
         sampler: Callable[..., Any] | None = None,
-        start_step: int | Iterable[int] = -1,
+        start_step: int = -1,
         cond: Any = True,
-        enabled_optim: str | None = None,
         freeze: bool = False,
         overwrite: bool = False,
         train_only: bool = False,
@@ -69,21 +67,14 @@ class Node:
         self.call = call
         self.name = call.name
         self.sampler = sampler
-        self.start_step = (
-            max(start_step) if isinstance(start_step, Iterable) else start_step
-        )
+        self.start_step = start_step
         self.cond = cond
-        self.enabled_optim = enabled_optim
         self.freeze = freeze
         self.overwrite = overwrite
         self.train_only = train_only
 
-    def skip_reason(self, step: int, optimizer: str | None) -> str | None:
-        if None not in (self.enabled_optim, optimizer) and (
-            self.enabled_optim != optimizer
-        ):
-            return f"only runs for optimizer {self.enabled_optim}"
-        if self.train_only and optimizer is None:
+    def skip_reason(self, step: int, is_training: bool) -> str | None:
+        if self.train_only and not is_training:
             return "only runs in training, so its output needs the name of its input"
         if step < self.start_step:
             return f"is skipped until step {self.start_step}"
@@ -127,23 +118,20 @@ def explain_missing(
 class Pipeline:
     """Runs nodes in order. Each one sees the batch and all previous outputs."""
 
-    def __init__(self, nodes: Iterable[Node], optimizer_names: Sequence[str] = ()):
+    def __init__(self, nodes: Iterable[Node]):
         self.nodes = list(nodes)
-        self.optimizer_names = optimizer_names
         self.warnings = OverwriteWarnings()
         self.skipped: list[tuple[Node, str]] = []
 
     def __call__(
         self, /, step: int = 0, optimizer_idx: int | None = None, **batch: Any
     ) -> dict[str, Any]:
-        optimizer = (
-            None if optimizer_idx is None else self.optimizer_names[int(optimizer_idx)]
-        )
+        """optimizer_idx is only set in training."""
         context = {"step": step, "optimizer_idx": optimizer_idx}
         outputs: dict[str, Any] = {}
         self.skipped = []
         for node in self.nodes:
-            if reason := node.skip_reason(step, optimizer):
+            if reason := node.skip_reason(step, optimizer_idx is not None):
                 self.skipped.append((node, reason))
                 continue
             values = batch | outputs | context

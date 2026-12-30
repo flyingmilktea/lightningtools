@@ -52,9 +52,8 @@ class ConsoleResults(Callback):
         name = pl_module.name_of_loss(batch_idx)
         now = time.monotonic()
         # the last loss of each optimizer stays visible after the epoch
-        is_last = trainer.num_training_batches - batch_idx <= len(
-            getattr(pl_module, "optimizer_order", [None])
-        )
+        turns = len(pl_module.optimizer_order)
+        is_last = trainer.num_training_batches - batch_idx <= turns
         age = now - self.last_update.get(name, -self.refresh_every)
         if age < self.refresh_every and not is_last:
             return

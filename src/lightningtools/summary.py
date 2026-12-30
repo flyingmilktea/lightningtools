@@ -44,7 +44,6 @@ def describe_node(node: Node) -> str:
         "frozen": node.freeze,
         "disabled by cond": not node.cond,
         f"from step {node.start_step}": node.start_step > 0,
-        f"only for optimizer {node.enabled_optim}": node.enabled_optim is not None,
     }
     notes = [note for note, applies in notes.items() if applies]
     return f"{text}  ({', '.join(notes)})" if notes else text

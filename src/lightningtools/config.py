@@ -232,9 +232,6 @@ def make_plan(
         prefix = "loss" if len(optimizers) == 1 else f"loss_{name}"
         plan.losses[name] = LossSet(make_losses(config.pop("loss"), modules, prefix))
         plan.optimizers[name] = OptimizerConfig(**config)
-    for training_pipeline in plan.pipelines.values():
-        training_pipeline.optimizer_names = plan.order
-
     first = plan.order[0]
     plan.losses[VALIDATION] = LossSet(plan.losses[first].losses)
     plan.metrics = MetricSet(make_metrics(metrics, modules))
