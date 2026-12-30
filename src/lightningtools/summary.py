@@ -51,7 +51,7 @@ def describe_node(node: Node) -> str:
 
 def describe_call(call: BoundCall) -> str:
     """A loss or metric, with its name and that of the function."""
-    name, function = call.name.split(" ", 1)[1], name_of(call.fn)
+    name, function = call.default_output, name_of(call.fn)
     inputs = describe_inputs(call)
     return f"{name}{inputs}" if name == function else f"{name}: {function}{inputs}"
 

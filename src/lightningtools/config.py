@@ -235,9 +235,11 @@ def make_plan(
     first = plan.order[0]
     plan.losses[VALIDATION] = LossSet(plan.losses[first].losses)
     plan.metrics = MetricSet(make_metrics(metrics, modules))
-    names = {x.call.name.split(" ", 1)[1] for x in plan.losses[first].losses}
+    names = {x.call.default_output for x in plan.losses[first].losses}
     clash = names & set(drop_null(metrics))
-    reject(clash, f"{sorted(clash)} are both a loss and a metric, rename one.")
+    reject(
+        clash, f"{sorted(map(str, clash))} are both a loss and a metric, rename one."
+    )
 
     if inference is not None:
         plan.inference = Pipeline([make_node(item, params) for item in inference])
