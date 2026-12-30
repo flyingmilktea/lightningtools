@@ -160,67 +160,67 @@ def make_metrics(
     return metrics
 
 
-def make_plan(
+def expand_shortcuts(
     model: torch.nn.Module | Mapping[str, torch.nn.Module | None],
-    inputs: Mapping[str, str] | None = None,
-    output: str | None = None,
-    sampler: Callable[..., Any] | None = None,
-    pipeline: Iterable[Mapping[str, Any]] | None = None,
-    inference: Iterable[Mapping[str, Any]] | None = None,
-    loss: Mapping[str, Any] | None = None,
-    metrics: Mapping[str, Any] | None = None,
-    optimizer: Callable[..., Any] | None = None,
-    scheduler: Callable[..., Any] | None = None,
-    scheduler_interval: str | None = None,
-    scheduler_monitor: str | None = None,
-    optimizers: Mapping[str, Any] | None = None,
-) -> Plan:
-    single = {
-        "pipeline": pipeline,
-        "loss": loss,
-        "optimizer": optimizer,
-        "scheduler": scheduler,
-        "scheduler_interval": scheduler_interval,
-        "scheduler_monitor": scheduler_monitor,
-    }
-    shortcut = {"inputs": inputs, "output": output, "sampler": sampler}
+    single: Mapping[str, Any],
+    shortcut: Mapping[str, Any],
+    optimizers: Mapping[str, Any] | None,
+    inference: Iterable[Mapping[str, Any]] | None,
+) -> tuple[
+    dict[str, torch.nn.Module], dict[str, Any], Iterable[Mapping[str, Any]] | None
+]:
+    """The full form of a config: modules by name, optimizers by name, and inference.
+
+    single has the settings of an optimizer without a name. shortcut has those of the only
+    node of a pipeline, which are set next to the model.
+    """
     optimizers = drop_null(optimizers)
     if optimizers:
-        extra = [k for k, v in (single | shortcut).items() if v is not None]
+        extra = [k for k, v in {**single, **shortcut}.items() if v is not None]
         reject(extra, f"{extra} cannot be combined with `optimizers`, set them there.")
 
-    if isinstance(model, torch.nn.Module):
-        modules = {MODEL_NAME: model}
-        if pipeline is None and not optimizers:
-            single["pipeline"] = [{"module": MODEL_NAME} | drop_null(shortcut)]
-            if sampler is not None:
-                reject(
-                    inference, "set the sampler in `inference`, not next to the model."
-                )
-                inference = single["pipeline"]
-                single["pipeline"] = [{**single["pipeline"][0], "sampler": None}]
-            shortcut = {}
-    else:
-        modules = drop_null(model)
-        wrong = [k for k, v in modules.items() if not isinstance(v, torch.nn.Module)]
-        reject(wrong or not modules, f"model needs modules by name, check {wrong}.")
-    extra = [k for k, v in shortcut.items() if v is not None]
-    reject(extra, f"{extra} belong to the nodes of `pipeline` when it is used.")
+    is_single = isinstance(model, torch.nn.Module)
+    modules = {MODEL_NAME: model} if is_single else drop_null(model)
+    wrong = [k for k, v in modules.items() if not isinstance(v, torch.nn.Module)]
+    reject(wrong or not modules, f"model needs modules by name, check {wrong}.")
 
-    optimizers = optimizers or {OPTIMIZER_NAME: single}
+    if is_single and single["pipeline"] is None and not optimizers:
+        node = {"module": MODEL_NAME} | drop_null(shortcut)
+        sampler = node.pop("sampler", None)
+        if sampler is not None:
+            reject(inference, "set the sampler in `inference`, not next to the model.")
+            inference = [node | {"sampler": sampler}]
+        single = {**single, "pipeline": [node]}
+    else:
+        extra = [k for k, v in shortcut.items() if v is not None]
+        reject(extra, f"{extra} belong to the nodes of `pipeline` when it is used.")
+    return modules, optimizers or {OPTIMIZER_NAME: single}, inference
+
+
+def check_optimizer(name: str, config: Mapping[str, Any]) -> None:
+    check_options(config, OPTIMIZER_OPTIONS, f"optimizer {name}")
+    interval = config.get("scheduler_interval")
+    reject(
+        interval not in (None, "step", "epoch"),
+        f"scheduler_interval is `step` or `epoch`, not `{interval}`.",
+    )
+    where = "" if name == OPTIMIZER_NAME else f"optimizers.{name}."
+    for key in ("pipeline", "loss"):
+        reject(not config.get(key), f"`{where}{key}` is missing or empty.")
+
+
+def make_plan(
+    modules: dict[str, torch.nn.Module],
+    optimizers: Mapping[str, Mapping[str, Any]],
+    inference: Iterable[Mapping[str, Any]] | None = None,
+    metrics: Mapping[str, Any] | None = None,
+) -> Plan:
+    """Build everything from the full form of a config, see expand_shortcuts."""
     plan = Plan(modules=modules, pipelines={}, losses={}, order=[])
     params = dict(modules)  # without modules of losses
     for name, config in optimizers.items():
         config = drop_null(config)
-        check_options(config, OPTIMIZER_OPTIONS, f"optimizer {name}")
-        interval = config.get("scheduler_interval")
-        reject(
-            interval not in (None, "step", "epoch"),
-            f"scheduler_interval is `step` or `epoch`, not `{interval}`.",
-        )
-        where = "" if name == OPTIMIZER_NAME else f"optimizers.{name}."
-        for key in ("pipeline", "loss"):
-            reject(not config.get(key), f"`{where}{key}` is missing or empty.")
+        check_optimizer(name, config)
         plan.order += [name] * config.pop("repeat", 1)
         plan.pipelines[name] = Pipeline(
             [make_node(item, params) for item in config.pop("pipeline")]

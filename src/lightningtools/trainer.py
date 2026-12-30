@@ -13,9 +13,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
 from lightningtools._notes import add_note
-from lightningtools.config import (
-    make_plan,
-)
+from lightningtools.config import expand_shortcuts, make_plan
 from lightningtools.flops import CountFlops
 from lightningtools.pipeline import (
     TOTAL,
@@ -80,21 +78,21 @@ class BaseLightningModule(L.LightningModule):
         otherwise a list of names, or a dict from names to arguments of torch.compile.
         """
         super().__init__()
-        plan = make_plan(
+        modules, optimizers, inference = expand_shortcuts(
             model,
-            inputs=inputs,
-            output=output,
-            sampler=sampler,
-            pipeline=pipeline,
-            inference=inference,
-            loss=loss,
-            metrics=metrics,
-            optimizer=optimizer,
-            scheduler=scheduler,
-            scheduler_interval=scheduler_interval,
-            scheduler_monitor=scheduler_monitor,
+            single={
+                "pipeline": pipeline,
+                "loss": loss,
+                "optimizer": optimizer,
+                "scheduler": scheduler,
+                "scheduler_interval": scheduler_interval,
+                "scheduler_monitor": scheduler_monitor,
+            },
+            shortcut={"inputs": inputs, "output": output, "sampler": sampler},
             optimizers=optimizers,
+            inference=inference,
         )
+        plan = make_plan(modules, optimizers, inference, metrics)
 
         self.automatic_optimization = False
         self.gradient_clip_val = gradient_clip_val
