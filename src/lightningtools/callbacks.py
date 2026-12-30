@@ -20,7 +20,7 @@ class WarmerScheduler(Callback):
 
     def on_train_batch_end(self, trainer, pl_module, *args, **kwargs):
         new_val = self.get_value(trainer.global_step)
-        setattr(pl_module, self.attribute, new_val)
+        rsetattr(pl_module, self.attribute, new_val)
         pl_module.log(f"warmer/{self.attribute}", new_val, on_step=True)
 
     def get_value(self, global_step: int) -> float:

@@ -5,7 +5,7 @@ import pytest
 import torch
 from conftest import ToyModule
 
-from lightningtools.callbacks import OutlierDetector
+from lightningtools.callbacks import OutlierDetector, WarmerScheduler
 
 
 def test_outlier_detector_ignores_skipped_steps(fit, tmp_path):
@@ -73,3 +73,12 @@ def test_outliers_of_several_optimizers(fit, tmp_path, same_batch):
     assert set(detector.loss_mean_logs) == {"g/adv", "d/adv"}
     files = {file.name for file in tmp_path.glob("*.tsv")}
     assert files == {"g_adv_outliers.tsv", "d_adv_outliers.tsv"}
+
+
+def test_warmer_sets_nested_attribute(fit):
+    module: Any = ToyModule()
+    module.g.weight_of_loss = 0
+
+    fit(module, callbacks=[WarmerScheduler("g.weight_of_loss", warmup_steps=40)])
+
+    assert module.g.weight_of_loss == 0.5
