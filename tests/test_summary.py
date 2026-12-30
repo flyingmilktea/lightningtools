@@ -1,20 +1,18 @@
-import torch
-from loguru import logger
-
-from lightningtools.trainer import BaseLightningModule
-
 """The summary of what is going to run, printed before training."""
 
 import textwrap
 from typing import Any
 
 import pytest
+import torch
 from conftest import ToyModule
+from loguru import logger
 from rich.console import Console
 
 from lightningtools.cli import build_data
 from lightningtools.loading import build_module
 from lightningtools.summary import describe_export, describe_run, make_table
+from lightningtools.trainer import BaseLightningModule
 
 
 @pytest.fixture
