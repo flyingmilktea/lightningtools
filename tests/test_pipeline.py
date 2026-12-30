@@ -177,3 +177,17 @@ def test_output_of_a_function_that_already_names_it():
     # a dict can still be passed on as one value
     call = BoundCall("encoder", lambda x: {"hidden": x}, output="features")
     assert call(x=1) == {"features": {"hidden": 1}}
+
+
+def test_unused_input_of_sampler_is_reported_once(messages):
+    def sample(network, x, mask=None, steps=1):
+        assert mask is None
+        return network(x=x)
+
+    sampled = node(lambda x: x, output="y", sampler=partial(sample, steps=2))
+    pipeline = Pipeline([sampled])
+    for _ in range(2):
+        pipeline(x=1, mask=2, steps=3)
+
+    assert len(messages) == 1
+    assert "does not get `mask` of the batch" in messages[0]

@@ -11,7 +11,7 @@ from loguru import logger
 from omegaconf import OmegaConf
 
 from lightningtools.binding import BoundCall, MissingInputError
-from lightningtools.runtime import call_sampler, reads_input
+from lightningtools.runtime import call_sampler, get_settings, reads_input
 
 # step and optimizer_idx are passed to every function in addition to the values of the batch,
 # and skipped to losses and metrics
@@ -76,6 +76,7 @@ class Node:
         self.freeze = freeze
         self.overwrite = overwrite
         self.train_only = train_only
+        self.warned: set[str] = set()
 
     def skip_reason(self, step: int, is_training: bool) -> str | None:
         if self.train_only and not is_training:
@@ -97,7 +98,20 @@ class Node:
         with torch.no_grad() if self.freeze else nullcontext():
             if self.sampler is None:
                 return self.call(**values)
+            self.warn_unused(self.sampler, values)
             return call_sampler(self.sampler, self.call, values)
+
+    def warn_unused(self, sampler: Callable[..., Any], values: Iterable[str]) -> None:
+        """About arguments such as mask=None, unless the config decides on their value."""
+        chosen = set(sampler.keywords) if isinstance(sampler, partial) else set()
+        unused = get_settings(sampler) & set(values)
+        for name in sorted(unused - chosen - RESERVED_NAMES - self.warned):
+            self.warned.add(name)
+            logger.warning(
+                f"the sampler of {self.name} does not get `{name}` of the batch, since "
+                "arguments with a default are settings. Remove the default to use it, or "
+                "set it in the config if this is intended."
+            )
 
 
 def import_path(fn: Any, what: str) -> str:
