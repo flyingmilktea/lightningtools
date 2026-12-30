@@ -19,7 +19,7 @@ TARGET = "lightningtools.trainer.BaseLightningModule"
 MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters)
 # arguments of the trainer that lightning does not allow with manual optimization
 CLIPPING_KEYS = ("gradient_clip_val", "gradient_clip_algorithm")
-# those that have an optimizer, scheduler or sampler in them
+# settings that are or contain an optimizer, scheduler or sampler, see add_partial
 DELAYED_KEYS = {
     "optimizer",
     "scheduler",
@@ -253,7 +253,7 @@ def ignore_pickled_optimizers(path: Any) -> Generator[None, None, None]:
             refused = set()
         if optimizers := refused & set(names_of_optimizers()):
             replaced: list[Any] = [(IgnoredOptimizer, name) for name in optimizers]
-            # its state is in one, which torch cannot fill
+            # optimizers keep their state in a defaultdict, which torch cannot fill
             replaced += [(make_dict, "collections.defaultdict"), dict]
             context = torch.serialization.safe_globals(replaced)
     with context:

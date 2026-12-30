@@ -15,7 +15,7 @@ import torch
 
 from lightningtools._reporter.writers import Writer
 
-TRAIN = "train"  # every other split, such as val, is averaged and prefixes its names
+TRAIN = "train"  # the split that is logged as it is, see Run.set_step
 
 
 class Run:
@@ -41,7 +41,8 @@ class Run:
 
     def set_step(self, step: int, split: str = TRAIN) -> None:
         """Call before each batch. In other splits than train, step is the training step
-        reached so far, scalars are averaged, and media is only logged for the first batch.
+        reached so far, scalars are averaged, media is only logged for the first batch, and
+        the split is added in front of names.
         """
         self.flush_delayed()
         self.first_batch = split != self.split
@@ -95,7 +96,7 @@ class Run:
 
     @torch.no_grad()
     def flush_delayed(self):
-        # was already filtered when stored
+        # only stored on steps that are logged, so there is no need to check that again
         delayed, self.delayed = self.delayed, {}
         for name, stored in delayed.items():
             if stored["tag"] in self.write_fns:
@@ -159,7 +160,7 @@ class Reporter:
         return self.active
 
     def warn_if_training(self):
-        # deployment has no run either, but no gradients
+        # there is no run in deployment either, but gradients are off there
         lightning = sys.modules.get("lightning.pytorch")
         if self.warned or lightning is None or not torch.is_grad_enabled():
             return

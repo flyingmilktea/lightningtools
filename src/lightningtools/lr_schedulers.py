@@ -3,15 +3,10 @@ from torch.optim.lr_scheduler import _LRScheduler
 
 
 class NoamLR(_LRScheduler):
-    """
-    Implements the Noam Learning rate schedule. This corresponds to increasing the learning rate
-    linearly for the first ``warmup_steps`` training steps, and decreasing it thereafter proportionally
-    to the inverse square root of the step number, scaled by the inverse square root of the
-    dimensionality of the model. Time will tell if this is just madness or it's actually important.
-    Parameters
-    ----------
-    warmup_steps: ``int``, required.
-        The number of steps to linearly increase the learning rate.
+    """Learning rate schedule of the original transformer.
+
+    Rises linearly to the learning rate of the optimizer over warmup_steps, then falls with
+    the inverse square root of the step. Update it on every step, not every epoch.
     """
 
     def __init__(self, optimizer: torch.optim.Optimizer, warmup_steps: int):
@@ -26,7 +21,7 @@ class NoamLR(_LRScheduler):
         return [base_lr * scale for base_lr in self.base_lrs]
 
     def state_dict(self):
-        # Override so that we can change the lr on resume
+        # without base_lrs, so that the learning rate can be changed when resuming
         return {
             key: value
             for key, value in self.__dict__.items()
@@ -34,7 +29,6 @@ class NoamLR(_LRScheduler):
         }
 
     def load_state_dict(self, state_dict):
-        # Override so that we can change the lr on resume
         self.__dict__.update(
             {k: v for k, v in state_dict.items() if k not in ["base_lrs", "optimizer"]}
         )

@@ -22,14 +22,16 @@ from lightningtools.pipeline import (
     Pipeline,
 )
 
-# used in the names of metrics when there is only one
+# names used when the config has only one optimizer or model
 OPTIMIZER_NAME = "main"
 MODEL_NAME = "model"
 
 
 @dataclass
 class OptimizerConfig:
-    """optimizer and scheduler are functions, from parameters and from the optimizer."""
+    """optimizer is a function from parameters to an optimizer, and scheduler from an
+    optimizer to a scheduler.
+    """
 
     optimizer: Any = None
     scheduler: Any = None
@@ -38,7 +40,7 @@ class OptimizerConfig:
     params: list | None = None  # names of modules, or None for everything
 
 
-# what can be set for each entry in the config
+# settings that are allowed in each kind of entry in the config
 CALL_OPTIONS = {"fn", "inputs", "output"}
 LOSS_OPTIONS = CALL_OPTIONS | {"scale", "start_step"}
 NODE_OPTIONS = CALL_OPTIONS | {"module"} | set(inspect.signature(Node).parameters)

@@ -15,7 +15,7 @@ STAGE = "stage@_global_"
 
 
 def selected_stages() -> dict[str, str]:
-    """By how it was selected: STAGE on the command line, `stage` in the defaults list."""
+    """The key is STAGE if set on the command line, or `stage` if in the defaults list."""
     choices = HydraConfig.get().runtime.choices
     selected = {key: choices.get(key) for key in (STAGE, "stage")}
     return {
@@ -26,7 +26,7 @@ def selected_stages() -> dict[str, str]:
 
 
 def describe_stage() -> str | None:
-    """None if the config does not come from hydra."""
+    """Name of the stage, or None if the config does not come from hydra."""
     if not HydraConfig.initialized():
         return None
     return next(iter(selected_stages().values()), "none")

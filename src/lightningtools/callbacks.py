@@ -114,10 +114,10 @@ class SwitchDataLoaderScheduler(Callback):
         super().__init__()
         self.max_epoch_each_phase = list(
             accumulate(max_epoch_each_phase)
-        )  # [1,4,6] -> [1,5,11]
+        )  # epoch at which each phase ends, [1,4,6] -> [1,5,11]
 
     def on_train_epoch_start(self, trainer, pl_module):
-        # preparing next epoch's data
+        # in the last epoch of a phase, since the next one makes its loader before this hook
         for i, e in enumerate(self.max_epoch_each_phase):
             if trainer.current_epoch == e - 1:
                 trainer.datamodule.set_phase(i + 1)

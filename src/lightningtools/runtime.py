@@ -25,7 +25,7 @@ def call_sampler(
 ) -> dict[str, Any]:
     parameters = inspect.signature(sampler).parameters
     if all(p.kind is not p.VAR_KEYWORD for p in parameters.values()):
-        # the first one is the network
+        # without the network, which is the first one
         names = list(parameters)[1:]
         values = {k: v for k, v in values.items() if k in names}
     result = sampler(network, **values)
@@ -106,7 +106,7 @@ class ExportedNetwork:
 def load_weights(
     path: str | Path, node: Mapping[str, Any], device: str | torch.device | None
 ) -> BoundCall:
-    """A node that was not exported as a graph, needs its original code."""
+    """Load a node that was not exported as a graph, which needs its original code."""
     if node["target"] is not None:
         return BoundCall(node["name"], load_object(node["target"]), **node["wiring"])
     module = build(node["config"])

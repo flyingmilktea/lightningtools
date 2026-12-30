@@ -72,8 +72,10 @@ def describe_sampler(sampler: Any) -> dict[str, Any] | None:
 def record_node(
     call: BoundCall, sampler: Callable[..., Any] | None, values: Values
 ) -> tuple[Values, list[Values]]:
-    """Run a node. Also returns the inputs of the first call of its network, for each set
-    of names it is called with. A cache for example is only passed from the second call on.
+    """Run a node and return its outputs, with example inputs of its network to trace.
+
+    Samplers can call the network with different sets of inputs, for example without a
+    cache at first. There is one example for each set, from the first call that uses it.
     """
     recorded: dict[frozenset[str], Values] = {}
 
@@ -125,7 +127,7 @@ def trace_node(
         )
 
     program = trace(modules)
-    # everything registered gets saved, so trace again with only modules that are used
+    # all modules in the node get saved, so trace again with only those that are used
     used_inputs = {
         n.name for n in program.graph.nodes if n.op == "placeholder" and n.users
     }

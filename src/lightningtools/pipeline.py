@@ -11,12 +11,13 @@ from loguru import logger
 from lightningtools.binding import BoundCall, MissingInputError
 from lightningtools.runtime import call_sampler
 
-# passed next to the values of a batch
+# passed to every function in addition to the values of the batch
 RESERVED_NAMES = {"step", "optimizer_idx"}
 
-TOTAL = "loss"  # sum of all losses, next to them
-VALIDATION = "val"  # losses of validation, next to those of each optimizer
-INFERENCE = "inference"  # pipeline of inference, next to those of each optimizer
+TOTAL = "loss"  # name of the sum of all losses
+# used like the name of an optimizer, for the losses of validation and the inference pipeline
+VALIDATION = "val"
+INFERENCE = "inference"
 
 
 def check_batch(batch: Mapping[str, Any]) -> None:
@@ -49,7 +50,8 @@ class Node:
     """One entry of a pipeline, which calls a module or function.
 
     Skipped until start_step, if cond is false, or if another optimizer than
-    enabled_optim is active. With train_only also in validation, inference and export.
+    enabled_optim is active. With train_only, it is also skipped in validation,
+    inference and export.
     overwrite silences the warning for replaced values.
     """
 
@@ -115,7 +117,7 @@ def explain_missing(
         if node.call.output in error.missing:
             notes.append(f" Note that {node.name} {reason}.")
         elif node.call.output is None and not error.is_misspelled:
-            # it returns names that are not known yet
+            # it returns a dict, so its names are not known without running it
             notes.append(
                 f" If it comes from {node.name}, note that {node.name} {reason}."
             )

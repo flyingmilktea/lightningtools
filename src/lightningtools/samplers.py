@@ -2,8 +2,8 @@
 
 A sampler is any function that takes a network as its first argument, followed by values
 from the batch, previous outputs or the config. The network is called with keyword
-arguments and returns a dict, same as methods in a pipeline. It ignores arguments it does
-not use. Samplers return a dict, or a single value that will be named `sample`.
+arguments and returns a dict, same as methods in a pipeline. Arguments that the network
+does not have are ignored. Samplers return a dict, or a single value that will be named `sample`.
 """
 
 from collections.abc import Callable

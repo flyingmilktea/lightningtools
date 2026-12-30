@@ -84,12 +84,12 @@ def adapt_overrides(arguments):
 
 
 def is_not_ad(record):
-    """Lightning recommends products of its company in every run."""
+    """False for the tips of lightning about products of its company."""
     return "Tip: For seamless cloud" not in record.getMessage()
 
 
 def quiet_libraries():
-    """Hydra shows the info messages of all libraries, such as each web request."""
+    """Hide info messages such as each web request, which hydra shows for all libraries."""
     logging.getLogger("lightning.pytorch.utilities.rank_zero").addFilter(is_not_ad)
     if logging.getLogger().level == logging.DEBUG:  # hydra.verbose=true
         return
@@ -135,14 +135,16 @@ def ignore_ray_warnings():
 
 
 def init_ray(options=None):
-    """options are arguments of ray.init, such as log_to_driver to see prints of workers."""
+    """Start ray with fewer messages. options are arguments of ray.init, such as
+    log_to_driver to see prints of workers.
+    """
     import ray.data
 
     ray.data.DataContext.get_current().enable_progress_bars = False
     ray_logger = logging.getLogger("ray")
     while ray_logger.hasHandlers():
         ray_logger.removeHandler(ray_logger.handlers[0])
-    # an execution plan for every epoch
+    # hides the execution plan that is logged in every epoch
     logging.getLogger("ray.data").setLevel(logging.WARNING)
     if not ray.is_initialized():
         defaults: dict[str, Any] = {

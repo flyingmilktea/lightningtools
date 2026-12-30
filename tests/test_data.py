@@ -41,7 +41,7 @@ def test_switch_dataset_between_epochs(fit):
         reload_dataloaders_every_n_epochs=1,
     )
 
-    # stays on the last dataset after the last stage ends
+    # stays on the last dataset after the last phase ends
     assert log == ["first", "second", "second", "second"]
 
 

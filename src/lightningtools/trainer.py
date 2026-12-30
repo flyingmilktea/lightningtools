@@ -59,7 +59,8 @@ class BaseLightningModule(L.LightningModule):
 
         pipeline has the nodes of training in order, each with module (or fn for a plain
         function), inputs and output. A single module only needs inputs and output.
-        inference is the same for inference, and defaults to pipeline.
+        inference is the same for inference, and defaults to pipeline. sampler is a loop
+        around the model in inference, see lightningtools.samplers.
 
         loss and metrics map names to functions. optimizer is a function from parameters
         to an optimizer, and scheduler from an optimizer to a scheduler.
@@ -69,6 +70,8 @@ class BaseLightningModule(L.LightningModule):
         optimizers replaces pipeline, loss, optimizer and scheduler when there are
         several, with one of each by name. They take turns on batches, or all run on
         every batch with same_batch. Validation uses the first one.
+
+        gradient_clip_val limits the norm of gradients, for each optimizer.
 
         raise_eval_errors stops training when inference or log_eval fails in validation,
         instead of only logging the error.

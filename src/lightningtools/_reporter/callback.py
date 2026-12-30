@@ -36,7 +36,7 @@ class LightningWriter(Writer):
             self.warned = True
             logger.warning(f"{name} is not logged, since no logger supports media.")
         for experiment in experiments:
-            # the step is committed by lightning when it logs scalars
+            # commit=False, since lightning ends the step of wandb when it logs scalars
             experiment.log(
                 {name: value}, step=usable_step(experiment, step), commit=False
             )

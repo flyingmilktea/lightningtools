@@ -24,7 +24,7 @@ def name_of(fn: Any) -> str:
 
 
 def describe_inputs(call: BoundCall) -> str:
-    """Without optional arguments, unless they are set in `inputs`."""
+    """Arguments and where they come from. Leaves out optional ones not set in `inputs`."""
     if call.takes_everything:
         return "(...)"
     names = [

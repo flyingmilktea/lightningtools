@@ -89,7 +89,7 @@ class StreamingLoader(DataLoader):
 
 
 def is_huggingface(dataset: Any, *names: str) -> bool:
-    # it can only be one if the library has been imported already
+    # not imported here, since it is optional. It already is if dataset is from it
     module = sys.modules.get("datasets")
     return module is not None and isinstance(
         dataset, tuple(getattr(module, name) for name in names)
