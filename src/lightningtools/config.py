@@ -261,7 +261,7 @@ def group_parameters(
     """By name of optimizer. A single one trains everything, unless it has params."""
     first = plan.order[0]
     if len(plan.optimizers) == 1 and plan.optimizers[first].params is None:
-        return {first: list(torch.nn.ModuleDict(dict(modules)).parameters())}
+        return {first: list(torch.nn.ModuleList(modules.values()).parameters())}
     groups, used = {}, set()
     for name, config in plan.optimizers.items():
         reject(not config.params, f"`optimizers.{name}.params` needs names of modules.")

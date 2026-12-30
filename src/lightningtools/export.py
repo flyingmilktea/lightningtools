@@ -42,7 +42,10 @@ class ExportedNode(torch.nn.Module):
     def __init__(self, call: BoundCall, modules: Modules):
         super().__init__()
         self.call = call
-        self.weights = torch.nn.ModuleDict(dict(modules))
+        # not a ModuleDict, which cannot have names such as update
+        self.weights = torch.nn.Module()
+        for name, module in modules.items():
+            self.weights.add_module(name, module)
 
     def forward(self, inputs: Values) -> Values:
         return self.call(**inputs)

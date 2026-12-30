@@ -502,3 +502,17 @@ def test_example_without_validation_data():
 
     with pytest.raises(ValueError, match="no validation data. Set `export.example`"):
         get_example(cfg, OmegaConf.create())
+
+
+def test_module_named_like_a_method_of_dicts(tmp_path):
+    module: Any = BaseLightningModule(
+        {"update": torch.nn.Linear(4, 3)},
+        pipeline=[{"module": "update", "inputs": {"input": "x"}, "output": "y"}],
+        loss={"l": lambda y: y.mean()},
+    )
+    assert len(module.param_groups["main"]) == 2
+    export_pipeline(module, {"x": torch.randn(2, 4)}, tmp_path / "deploy")
+
+    x = torch.randn(5, 4)
+    actual = load(tmp_path / "deploy")(x=x)["y"]
+    torch.testing.assert_close(actual, module.update(x).detach())
