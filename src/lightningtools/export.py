@@ -1,6 +1,5 @@
 """Export the inference pipeline of a trained module, to be run without training code."""
 
-import inspect
 import json
 import shutil
 import tempfile
@@ -24,6 +23,7 @@ from lightningtools.loading import (
     find_checkpoints,
     load_pretrained_module,
 )
+from lightningtools.pipeline import describe_sampler, import_path
 from lightningtools.runtime import (
     FORMAT_VERSION,
     MANIFEST,
@@ -46,33 +46,6 @@ class ExportedNode(torch.nn.Module):
 
     def forward(self, inputs: Values) -> Values:
         return self.call(**inputs)
-
-
-def import_path(fn: Any, what: str) -> str:
-    name = getattr(fn, "__qualname__", "<")
-    if "<" in name or "." in name or fn.__module__ == "__main__":
-        raise ValueError(f"{what} has to be a function in an importable module.")
-    return f"{fn.__module__}.{name}"
-
-
-def describe_sampler(sampler: Any) -> dict[str, Any] | None:
-    if sampler is None:
-        return None
-    fn, args, kwargs = sampler, (), {}
-    if isinstance(sampler, partial):
-        fn, args, kwargs = sampler.func, sampler.args, sampler.keywords
-    kwargs = {
-        k: OmegaConf.to_container(v) if OmegaConf.is_config(v) else v
-        for k, v in kwargs.items()
-    }
-    if args:
-        raise ValueError(f"set the arguments of sampler {sampler} by name.")
-    if not inspect.isfunction(fn):
-        raise ValueError(
-            f"the sampler {type(fn).__name__} is an object, but only functions can be "
-            "exported. Write it as a function, with its settings as arguments."
-        )
-    return {"target": import_path(fn, f"sampler {sampler}"), "kwargs": kwargs}
 
 
 def record_node(
@@ -237,12 +210,7 @@ def export_pipeline(
     if path.exists() and any(path.iterdir()):
         raise FileExistsError(f"{path} is not empty.")
     module = module.cpu().eval()
-    # start_step no longer matters after training
-    used = [
-        node
-        for node in module.get_inference_pipeline().nodes
-        if node.cond and not node.train_only
-    ]
+    used = module.get_inference_pipeline().exported_nodes()
     if unknown := set(fallback) - {node.name for node in used}:
         raise ValueError(
             f"{sorted(unknown)} in fallback are not one of {[x.name for x in used]}."

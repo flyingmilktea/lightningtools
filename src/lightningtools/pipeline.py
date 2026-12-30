@@ -1,11 +1,14 @@
 """Pipelines and losses, wired by the names of values."""
 
+import inspect
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
+from functools import partial
 from typing import Any
 
 import torch
 from loguru import logger
+from omegaconf import OmegaConf
 
 from lightningtools.binding import BoundCall, MissingInputError
 from lightningtools.runtime import call_sampler, reads_input
@@ -92,6 +95,34 @@ class Node:
             return call_sampler(self.sampler, self.call, values)
 
 
+def import_path(fn: Any, what: str) -> str:
+    name = getattr(fn, "__qualname__", "<")
+    if "<" in name or "." in name or fn.__module__ == "__main__":
+        raise ValueError(f"{what} has to be a function in an importable module.")
+    return f"{fn.__module__}.{name}"
+
+
+def describe_sampler(sampler: Any) -> dict[str, Any] | None:
+    """What an export stores of it. It is an error if it cannot be exported."""
+    if sampler is None:
+        return None
+    fn, args, kwargs = sampler, (), {}
+    if isinstance(sampler, partial):
+        fn, args, kwargs = sampler.func, sampler.args, sampler.keywords
+    kwargs = {
+        k: OmegaConf.to_container(v) if OmegaConf.is_config(v) else v
+        for k, v in kwargs.items()
+    }
+    if args:
+        raise ValueError(f"set the arguments of sampler {sampler} by name.")
+    if not inspect.isfunction(fn):
+        raise ValueError(
+            f"the sampler {type(fn).__name__} is an object, but only functions can be "
+            "exported. Write it as a function, with its settings as arguments."
+        )
+    return {"target": import_path(fn, f"sampler {sampler}"), "kwargs": kwargs}
+
+
 def explain_missing(
     error: MissingInputError, skipped: Iterable[tuple[Node, str]] | None
 ) -> MissingInputError:
@@ -115,6 +146,10 @@ class Pipeline:
         self.nodes = list(nodes)
         self.warnings = OverwriteWarnings()
         self.skipped: list[tuple[Node, str]] = []
+
+    def exported_nodes(self) -> list[Node]:
+        # start_step no longer matters after training
+        return [node for node in self.nodes if node.cond and not node.train_only]
 
     def __call__(
         self, /, step: int = 0, optimizer_idx: int | None = None, **batch: Any

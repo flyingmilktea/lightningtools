@@ -11,7 +11,7 @@ from rich.text import Text
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools.binding import BoundCall
-from lightningtools.pipeline import Loss, Node
+from lightningtools.pipeline import Loss, Node, Pipeline, describe_sampler
 from lightningtools.stages import describe_stage
 
 Rows = list[tuple[str, list[str]]]
@@ -135,15 +135,21 @@ def describe_run(module: Any, trainer: Any) -> Rows:
     elif not hasattr(inference, "nodes"):
         rows.append(("export", [name_of(inference)]))
     else:
-        used = [x for x in inference.nodes if x.cond and not x.train_only]
-        rows.append(("export", [" → ".join(map(describe_exported, used))]))
+        rows.append(("export", [describe_export(inference)]))
     return rows
 
 
-def describe_exported(node: Node) -> str:
-    if node.sampler is None:
-        return node.name
-    return f"{node.name} with {name_of(node.sampler)}"
+def describe_export(inference: Pipeline) -> str:
+    texts, failing = [], []
+    for node in inference.exported_nodes():
+        sampler = "" if node.sampler is None else f" with {name_of(node.sampler)}"
+        texts.append(node.name + sampler)
+        try:
+            describe_sampler(node.sampler)
+        except ValueError:
+            failing.append(name_of(node.sampler))
+    note = f"  (not possible with {', '.join(failing)})" if failing else ""
+    return " → ".join(texts) + note
 
 
 def make_table(rows: Rows) -> Table:

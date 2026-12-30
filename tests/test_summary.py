@@ -1,3 +1,8 @@
+import torch
+from loguru import logger
+
+from lightningtools.trainer import BaseLightningModule
+
 """The summary of what is going to run, printed before training."""
 
 import textwrap
@@ -9,7 +14,7 @@ from rich.console import Console
 
 from lightningtools.cli import build_data
 from lightningtools.loading import build_module
-from lightningtools.summary import describe_run, make_table
+from lightningtools.summary import describe_export, describe_run, make_table
 
 
 @pytest.fixture
@@ -113,3 +118,27 @@ def test_replaced_parts_of_a_subclass(fit):
     rows = dict(describe_run(module, trainer))
     assert rows["loss g"] == ["own_loss"]
     assert rows["metrics"] == []
+
+
+class OwnSampler:
+    def __call__(self, network, noise):
+        return network(x=noise)
+
+
+def test_sampler_that_cannot_be_exported():
+    messages: list[Any] = []
+    handler = logger.add(messages.append, format="{message}")
+    try:
+        module: Any = BaseLightningModule(
+            torch.nn.Linear(4, 4),
+            inputs={"input": "x"},
+            sampler=OwnSampler(),
+            loss={"l": lambda sample: sample.sum()},
+            optimizer=torch.optim.SGD,
+        )
+    finally:
+        logger.remove(handler)
+
+    assert "model can be trained but not exported" in "".join(messages)
+    text = describe_export(module.inference_pipeline)
+    assert text == "model with OwnSampler  (not possible with OwnSampler)"

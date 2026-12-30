@@ -18,6 +18,7 @@ from lightningtools.pipeline import (
     MetricSet,
     Node,
     Pipeline,
+    describe_sampler,
 )
 
 # names used when the config has only one optimizer or model
@@ -240,6 +241,11 @@ def make_plan(
         plan.inference = Pipeline([make_node(item, params) for item in inference])
     elif len(plan.pipelines) == 1:
         plan.inference = Pipeline(plan.pipelines[first].nodes)
+    for node in plan.inference.exported_nodes() if plan.inference else []:
+        try:
+            describe_sampler(node.sampler)
+        except ValueError as error:
+            logger.warning(f"{node.name} can be trained but not exported: {error}")
     plan.param_groups = group_parameters(plan, modules)
     return plan
 
