@@ -53,16 +53,20 @@ pipeline:
 `loss` can have several entries, which are added up. They also take `start_step`, and `scale` to
 multiply them with.
 
-`pipeline` is what runs in training and validation, unless there are several optimizers. `inference` is what gets exported, and is a
-list of nodes too. With one optimizer you can leave it out to use `pipeline`. With several, each
-optimizer has a complete pipeline of its own, including any augmentation, so `inference` has to
-be set:
+`pipeline` runs in training and validation. `inference` is what gets exported, and is a list of
+nodes too. With one optimizer, you can leave it out to use `pipeline`.
+
+With several optimizers, each one has a complete pipeline of its own, including any
+augmentation. Validation runs [only the first one](#several-optimizers), and `inference` has to
+be set to export:
 
 ```yaml
 inference:
   - {module: encoder, inputs: {x: image}, output: latent}
   - {module: decoder, inputs: {x: latent}, output: reconstruction}
 ```
+
+### Several optimizers
 
 | Option of each entry in `optimizers` | |
 | --- | --- |
