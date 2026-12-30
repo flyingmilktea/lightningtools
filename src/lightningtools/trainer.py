@@ -238,7 +238,7 @@ class BaseLightningModule(L.LightningModule):
             else:
                 opt.zero_grad()
                 self.manual_backward(total_loss)
-                opt.step()
+                self.clipped_step(opt)
                 # free the memory until the next backward
                 opt.zero_grad()
                 self.step_lr_schedulers(
@@ -254,13 +254,27 @@ class BaseLightningModule(L.LightningModule):
             TOTAL: total_loss.detach(),
         }
 
-    def on_before_optimizer_step(self, optimizer):
-        # not before opt.step(), where gradients are still scaled up with 16-mixed
-        self.clip_gradients(
-            optimizer,
-            gradient_clip_val=self.gradient_clip_val,
-            gradient_clip_algorithm="norm",
-        )
+    def clipped_step(self, opt: Any) -> None:
+        if not self.gradient_clip_val:
+            opt.step()
+            return
+        hook = self.on_before_optimizer_step
+
+        def hook_and_clip(optimizer):
+            hook(optimizer)
+            self.clip_gradients(
+                optimizer,
+                gradient_clip_val=self.gradient_clip_val,
+                gradient_clip_algorithm="norm",
+            )
+
+        # not before opt.step(), where gradients are still scaled up with 16-mixed. Not in a
+        # method either, since subclasses that override the hook would turn off clipping
+        self.on_before_optimizer_step: Any = hook_and_clip
+        try:
+            opt.step()
+        finally:
+            del self.on_before_optimizer_step
 
     def get_optimizer(self, optimizer_idx: int) -> Any:
         optimizers = self.optimizers()

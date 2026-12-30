@@ -174,3 +174,22 @@ def test_inference_only_runs_for_log_eval(fit):
 
     assert (module.calls, logging_module.calls) == (0, 1)
     assert sizes == [[2, 1]]
+
+
+def test_gradients_are_clipped_when_the_hook_is_overridden(fit):
+    class Module(ToyModule):
+        def on_before_optimizer_step(self, optimizer):
+            grads = [p.grad.flatten() for p in optimizer.param_groups[0]["params"]]
+            norms.append(torch.cat(grads).norm().item())
+
+    norms: list[float] = []
+    module: Any = Module(lr=1.0)
+    torch.nn.init.constant_(module.g.weight, 100.0)
+    module.gradient_clip_val = 0.5
+    before = [p.detach().clone() for p in module.parameters()]
+
+    fit(module, limit_train_batches=1)
+
+    moved = [(a - b.detach()).flatten() for a, b in zip(before, module.parameters())]
+    assert torch.cat(moved).norm() == pytest.approx(0.5, rel=1e-3)
+    assert norms[0] > 0.5  # the hook sees them before clipping
