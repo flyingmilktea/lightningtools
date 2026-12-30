@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 import torch
 from conftest import ToyDataset, ToyModule
+from lightning.pytorch.plugins.precision import MixedPrecision, Precision
 from loguru import logger
 from omegaconf import OmegaConf
 
@@ -130,3 +131,24 @@ def test_loss_named_like_the_total_gives_a_warning(fit):
     logger.remove(handler)
 
     assert len([x for x in messages if "the total replaces `loss`" in x]) == 1
+
+
+@pytest.mark.parametrize("scale", [None, 2.0**8])
+def test_gradients_are_clipped_without_loss_scale(fit, scale):
+    """As with precision=16-mixed, which needs a GPU."""
+    if scale is None:
+        plugin = Precision()
+    elif not hasattr(torch.amp, "GradScaler"):
+        pytest.skip("only scales losses on GPUs before torch 2.3")
+    else:
+        scaler = torch.amp.GradScaler("cpu", init_scale=scale)
+        plugin = MixedPrecision("16-mixed", "cpu", scaler)
+    module: Any = ToyModule(lr=1.0)
+    torch.nn.init.constant_(module.g.weight, 100.0)
+    module.gradient_clip_val = 0.5
+    before = [p.detach().clone() for p in module.parameters()]
+
+    fit(module, plugins=[plugin], limit_train_batches=1)
+
+    moved = [(a - b.detach()).flatten() for a, b in zip(before, module.parameters())]
+    assert torch.cat(moved).norm() == pytest.approx(0.5, rel=1e-3)

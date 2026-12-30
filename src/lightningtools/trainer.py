@@ -238,11 +238,6 @@ class BaseLightningModule(L.LightningModule):
             else:
                 opt.zero_grad()
                 self.manual_backward(total_loss)
-                self.clip_gradients(
-                    opt,
-                    gradient_clip_val=self.gradient_clip_val,
-                    gradient_clip_algorithm="norm",
-                )
                 opt.step()
                 # free the memory until the next backward
                 opt.zero_grad()
@@ -258,6 +253,14 @@ class BaseLightningModule(L.LightningModule):
             "model_output": detach_any(model_output),
             TOTAL: total_loss.detach(),
         }
+
+    def on_before_optimizer_step(self, optimizer):
+        # not before opt.step(), where gradients are still scaled up with 16-mixed
+        self.clip_gradients(
+            optimizer,
+            gradient_clip_val=self.gradient_clip_val,
+            gradient_clip_algorithm="norm",
+        )
 
     def get_optimizer(self, optimizer_idx: int) -> Any:
         optimizers = self.optimizers()
