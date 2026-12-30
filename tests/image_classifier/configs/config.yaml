@@ -1,5 +1,4 @@
 last_ckpt: null
-load_optimizer: false
 
 lightning_module:
   _target_: lightningtools.trainer.BaseLightningModule

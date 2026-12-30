@@ -48,7 +48,7 @@ TOP_LEVEL_KEYS = MODULE_KEYS | {
     "trainer",
     "lightning_module",
     "last_ckpt",
-    "load_optimizer",
+    "resume",
     "seed",
     "ray",
     "export",
@@ -67,7 +67,7 @@ def adapt_override(argument):
     if match := re.fullmatch(r"\+?stage=(.*)", argument):
         return f"+{STAGE}={match[1]}"
     if not re.match(
-        r"(last_ckpt|load_optimizer|seed|print_results|compile)=|(trainer|ray|export)\.",
+        r"(last_ckpt|resume|seed|print_results|compile)=|(trainer|ray|export)\.",
         argument,
     ):
         return argument
@@ -158,6 +158,8 @@ def check_names(cfg):
     """Projects can have settings of their own at the top level, so only names that look
     like a misspelled one are an error. They would be ignored otherwise.
     """
+    if "load_optimizer" in cfg:
+        raise ValueError("`load_optimizer` in the config is now called `resume`.")
     used = TOP_LEVEL_KEYS
     if "model" in (cfg.get("lightning_module") or {}):
         used = used - MODULE_KEYS  # split_module_config rejects those
@@ -178,6 +180,8 @@ def check_config(cfg):
         missing.append("`model`, a module or several by name")
     if cfg.get("data") is None:
         missing.append("`data`, with `train` and optionally `val`")
+    if cfg.get("resume", False) and cfg.get("last_ckpt") is None:
+        missing.append("`last_ckpt`, the checkpoint to `resume` from")
     if missing:
         raise ValueError(f"the config has no {', and no '.join(missing)}.")
 
@@ -251,7 +255,7 @@ def main(cfg: DictConfig):
     trainer.callbacks.append(ReporterCallback())
 
     last_ckpt = cfg.get("last_ckpt")
-    if cfg.get("load_optimizer", False) or last_ckpt is None:
+    if cfg.get("resume", False) or last_ckpt is None:
         lightning_module = build_module(cfg)
         lightning_module.set_config(cfg)
         with ignore_pickled_optimizers(last_ckpt):

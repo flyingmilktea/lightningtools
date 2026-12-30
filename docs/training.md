@@ -24,11 +24,12 @@ To log the learning rate, add
 Continue with
 
 ```sh
-lightning_trainer last_ckpt=path/to/last.ckpt load_optimizer=true trainer.max_epochs=7
+lightning_trainer last_ckpt=path/to/last.ckpt resume=true trainer.max_epochs=7
 ```
 
-`trainer.max_epochs` is the total, so 7 trains 2 more after a run of 5. Without
-`load_optimizer=true` only the weights are loaded, and training starts again at epoch 0.
+`trainer.max_epochs` is the total, so 7 trains 2 more after a run of 5. `resume`
+restores the optimizers, schedulers, callbacks, epoch and step. Without it, only the weights are
+loaded and training starts again at epoch 0.
 
 If you set your own `ModelCheckpoint` in the callbacks, add `save_on_exception: true` to it.
 

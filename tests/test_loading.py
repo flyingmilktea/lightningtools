@@ -26,7 +26,6 @@ def test_load_pretrained_module_without_optimizer(fit, tmp_path):
     cfg = OmegaConf.create(
         {
             "last_ckpt": str(tmp_path / "last.ckpt"),
-            "load_optimizer": False,
             "lightning_module": {
                 "_target_": "conftest.ToyModule",
                 "names": ["g"],

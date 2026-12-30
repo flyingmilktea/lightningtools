@@ -254,7 +254,7 @@ def run(name, path, *overrides):
 
 
 def test_two_stages_from_the_command_line(tmp_path):
-    """The path has a = in it, and the config has no last_ckpt or load_optimizer."""
+    """The path has a = in it, and the config has no last_ckpt or resume."""
     log = run("vocoder", tmp_path / "first")
     assert f"checkpoint: {tmp_path}/first/last.ckpt" in log
     assert (tmp_path / "first" / "metrics.csv").exists()
@@ -730,7 +730,7 @@ def test_inference_is_needed_with_several_optimizers(load_config):
 
 def test_resuming_with_max_epochs_as_the_number_of_new_ones(tmp_path):
     run("classifier", tmp_path / "first", "trainer.max_epochs=2")
-    resume = [f"last_ckpt={tmp_path}/first/last.ckpt", "load_optimizer=true"]
+    resume = [f"last_ckpt={tmp_path}/first/last.ckpt", "resume=true"]
     runs = {
         "more": ["trainer.max_epochs=3"],
         "same": ["trainer.max_epochs=2"],
@@ -830,3 +830,14 @@ def test_clipping_can_be_set_in_the_trainer(load_config, tmp_path, target):
         build_trainer(
             load_config("classifier", "trainer.gradient_clip_algorithm=value")
         )
+
+
+def test_resuming_needs_a_checkpoint(load_config):
+    with pytest.raises(ValueError, match="no `last_ckpt`, the checkpoint to `resume`"):
+        check_config(load_config("classifier", "resume=true"))
+    check_config(load_config("classifier", "resume=true", "last_ckpt=last.ckpt"))
+
+
+def test_former_name_of_resume(load_config):
+    with pytest.raises(ValueError, match="now called `resume`"):
+        check_names(load_config("classifier", "+load_optimizer=true"))

@@ -24,7 +24,7 @@ line, for example `trainer.max_epochs=1` or `optimizer.lr=0.01`.
 
 ```sh
 uv run --group examples lightning_trainer \
-    last_ckpt=outputs/<date>/<time>/last.ckpt load_optimizer=true trainer.max_epochs=5
+    last_ckpt=outputs/<date>/<time>/last.ckpt resume=true trainer.max_epochs=5
 ```
 
 ## Fine-tune
