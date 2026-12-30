@@ -16,6 +16,7 @@ from lightningtools.loading import (
     find_checkpoints,
     ignore_pickled_optimizers,
     load_pretrained_module,
+    split_module_config,
 )
 from lightningtools.lr_schedulers import NoamLR
 
@@ -260,3 +261,25 @@ def test_misspelled_setting_next_to_a_complete_module():
     cfg.traner = {}
     with pytest.raises(ValueError, match="did you mean `trainer`"):
         check_names(cfg)
+
+
+@pytest.mark.parametrize("path", ["${loss}", "${..loss}", "${oc.select:loss}"])
+def test_top_level_settings_can_be_referred_to(path):
+    text = """
+    model: {_target_: torch.nn.Linear, in_features: 4, out_features: 1}
+    loss: {l: torch.sum}
+    other: {metrics: 1}
+    metrics: {}
+    lightning_module:
+        model: ${model}
+        inputs: {input: x}
+        output: input
+        loss: PATH
+        unrelated: ${other.metrics}
+    """
+    cfg: Any = OmegaConf.create(text.replace("PATH", path))
+
+    with pytest.raises(ValueError, match=r"^\['metrics'\] at the top level"):
+        split_module_config(cfg)
+    del cfg["metrics"]
+    assert "l" in split_module_config(cfg)[1]["loss"]

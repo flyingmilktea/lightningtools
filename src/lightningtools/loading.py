@@ -2,6 +2,7 @@
 
 import functools
 import inspect
+import re
 from collections.abc import Collection, Generator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from glob import glob, has_magic
@@ -95,6 +96,14 @@ def create(key: str, value: Any, **convert: Any) -> Any:
     return instantiate(value, **convert)
 
 
+def is_used(cfg: DictConfig, key: Any) -> bool:
+    """Whether other parts of the config refer to a key at the top level, as in ${loss}."""
+    config: Any = OmegaConf.to_container(cfg)
+    others = str({k: v for k, v in config.items() if k != key})
+    # also ${..loss}, ${loss.ce} and ${resolver:loss}, but not ${other.loss}
+    return re.search(rf"\$\{{([\w.]+:|\.\.+)?{key}[.\[}}]", others) is not None
+
+
 def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
     """The class to train and its arguments. They are either all in lightning_module, or
     at the top level, where lightning_module can add a subclass and its other arguments.
@@ -106,8 +115,10 @@ def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
         config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
         # plain lists and dicts, which is what most functions and modules expect
         convert = {"_convert_": "all"}
-    # projects can have a `model` at the top level that lightning_module refers to
-    elif unused := sorted(k for k in cfg if k in MODULE_KEYS - {"model"}):
+    # projects can have a `model` group of their own
+    elif unused := sorted(
+        k for k in cfg if k in MODULE_KEYS - {"model"} and not is_used(cfg, k)
+    ):
         raise ValueError(
             f"{unused} at the top level of the config are not used, since `model` is in "
             "`lightning_module`. Move them there too."

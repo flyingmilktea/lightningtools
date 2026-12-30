@@ -32,7 +32,7 @@ lightning_module:
 ```
 
 Pick one of the two. With `model` in `lightning_module`, settings of the module at the top level
-are an error, also on the command line: use `lightning_module.print_results=true`.
+are an error unless something refers to them as above, also on the command line: use `lightning_module.print_results=true`.
 
 ## Reporting from model code
 
