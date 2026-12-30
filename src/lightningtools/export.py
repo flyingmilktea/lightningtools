@@ -265,7 +265,7 @@ def export_pipeline(
         manifest = {
             "format": FORMAT_VERSION,
             "torch": torch.__version__,
-            "steps": exported,  # former name of nodes, part of the format
+            "nodes": exported,
         }
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
         torch.manual_seed(0)

@@ -15,7 +15,7 @@ import torch
 from lightningtools.binding import BoundCall, MissingInputError
 
 MANIFEST = "manifest.json"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 1
 
 
 def call_sampler(
@@ -145,7 +145,7 @@ class InferencePipeline:
         device: str | torch.device | None = None,
     ):
         self.nodes: list[tuple[Callable[..., Any], Callable[..., Any] | None]] = []
-        for node in manifest["steps"]:
+        for node in manifest["nodes"]:
             load_network = ExportedNetwork if "programs" in node else load_weights
             network = load_network(path, node, device)
             self.nodes.append((network, load_sampler(node["sampler"])))
@@ -184,6 +184,7 @@ def load(
     manifest = json.loads((Path(path) / MANIFEST).read_text(encoding="utf8"))
     if manifest["format"] != FORMAT_VERSION:
         raise ValueError(
-            f"{path} uses format {manifest['format']}, expected {FORMAT_VERSION}."
+            f"{path} uses format {manifest['format']}, expected {FORMAT_VERSION}. "
+            "Export it again with this version of lightningtools."
         )
     return InferencePipeline(path, manifest, device)

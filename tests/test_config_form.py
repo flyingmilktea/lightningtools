@@ -681,7 +681,7 @@ def test_train_only_node_is_left_out_elsewhere(fit, load_config, tmp_path):
     # shifted in training, but not in validation and inference
     assert seen == {(True, True), (False, False)}
     manifest = json.loads((tmp_path / "out" / "manifest.json").read_text())
-    assert [node["name"] for node in manifest["steps"]] == ["encoder", "decoder"]
+    assert [node["name"] for node in manifest["nodes"]] == ["encoder", "decoder"]
 
 
 def test_train_only_node_with_a_new_name(load_config):
