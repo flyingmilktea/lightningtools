@@ -58,7 +58,7 @@ class Plan:
     inference: Pipeline | None = None
     metrics: MetricSet | None = None
     optimizers: dict[str, OptimizerConfig] = field(default_factory=dict)
-    param_group: Any = None
+    param_groups: dict[str, list[torch.nn.Parameter]] = field(default_factory=dict)
 
 
 def drop_null(config: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -240,15 +240,17 @@ def make_plan(
         plan.inference = Pipeline([make_node(item, params) for item in inference])
     elif len(plan.pipelines) == 1:
         plan.inference = Pipeline(plan.pipelines[first].nodes)
-    plan.param_group = group_parameters(plan, modules)
+    plan.param_groups = group_parameters(plan, modules)
     return plan
 
 
 def group_parameters(
     plan: Plan, modules: Mapping[str, torch.nn.Module]
-) -> dict[str, list[torch.nn.Parameter]] | None:
-    if len(plan.optimizers) == 1 and plan.optimizers[plan.order[0]].params is None:
-        return None
+) -> dict[str, list[torch.nn.Parameter]]:
+    """By name of optimizer. A single one trains everything, unless it has params."""
+    first = plan.order[0]
+    if len(plan.optimizers) == 1 and plan.optimizers[first].params is None:
+        return {first: list(torch.nn.ModuleDict(dict(modules)).parameters())}
     groups, used = {}, set()
     for name, config in plan.optimizers.items():
         reject(not config.params, f"`optimizers.{name}.params` needs names of modules.")

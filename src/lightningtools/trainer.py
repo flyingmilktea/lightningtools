@@ -115,7 +115,7 @@ class BaseLightningModule(L.LightningModule):
                 raise ValueError(f"{name} is used by lightning, rename that module.")
             setattr(self, name, module)
         self.compile_options = self.find_compiled(compile)
-        self.param_group = plan.param_group or list(self.parameters())
+        self.param_groups = plan.param_groups
 
     def load_state_dict(self, state_dict, strict=True, assign=False):
         self.loaded_names = set(state_dict)
@@ -291,10 +291,7 @@ class BaseLightningModule(L.LightningModule):
             )
         result: list[Any] = []
         for name, config in configs.items():
-            params = self.param_group
-            if isinstance(params, dict):
-                params = params[name]
-            params = [p for p in params if p.requires_grad]
+            params = [p for p in self.param_groups[name] if p.requires_grad]
             optimizer = call_factory(config.optimizer, params)
             result.append({"optimizer": optimizer})
             if config.scheduler is not None:
