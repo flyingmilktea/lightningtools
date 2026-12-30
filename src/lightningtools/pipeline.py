@@ -13,8 +13,9 @@ from omegaconf import OmegaConf
 from lightningtools.binding import BoundCall, MissingInputError
 from lightningtools.runtime import call_sampler, reads_input
 
-# passed to every function in addition to the values of the batch
-RESERVED_NAMES = {"step", "optimizer_idx"}
+# step and optimizer_idx are passed to every function in addition to the values of the batch,
+# and skipped to losses and metrics
+RESERVED_NAMES = {"step", "optimizer_idx", "skipped"}
 
 TOTAL = "loss"  # name of the sum of all losses
 
@@ -26,8 +27,12 @@ def check_batch(batch: Mapping[str, Any]) -> None:
             f"{type(batch).__name__}. Name the values with `names` in `data`, such as "
             "names: [image, label], or return a dict from the dataset."
         )
-    if reserved := RESERVED_NAMES & set(batch):
-        raise ValueError(f"{sorted(reserved)} in the batch are reserved, rename them.")
+    check_reserved(batch, "in the batch")
+
+
+def check_reserved(names: Iterable[str], where: str) -> None:
+    if reserved := RESERVED_NAMES & set(names):
+        raise ValueError(f"{sorted(reserved)} {where} are reserved, rename them.")
 
 
 class OverwriteWarnings:
@@ -167,6 +172,7 @@ class Pipeline:
                 result = node(values)
             except MissingInputError as error:
                 raise explain_missing(error, self.skipped) from None
+            check_reserved(result, f"returned by {node.name}")
             if not node.overwrite:
                 self.warnings.check(
                     node.name,

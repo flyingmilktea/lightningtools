@@ -872,3 +872,12 @@ def test_optimizers_can_have_any_name(fit):
     assert {"train_val/l", "train_inference/l", "valid/l"} <= set(
         trainer.callback_metrics
     )
+
+
+@pytest.mark.parametrize("name", ["step", "skipped"])
+def test_reserved_names_are_rejected(name):
+    module: Any = make_simple_module(output=name)
+    with pytest.raises(ValueError, match=f"'{name}'.* returned by model are reserved"):
+        module.compute_loss("main", {"x": torch.ones(2, 4)})
+    with pytest.raises(ValueError, match=f"'{name}'.* in the batch are reserved"):
+        module.compute_loss("main", {"x": torch.ones(2, 4), name: 1})
