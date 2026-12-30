@@ -5,6 +5,7 @@ active run, which knows the current step and where to write. Without an active r
 in deployment, reporting does nothing.
 """
 
+import re
 import sys
 import warnings
 from collections.abc import Callable, Mapping
@@ -42,7 +43,7 @@ class Run:
     def set_step(self, step: int, split: str = TRAIN) -> None:
         """Call before each batch. In other splits than train, step is the training step
         reached so far, scalars are averaged, media is only logged for the first batch, and
-        the split is added in front of names.
+        the split is added in front of names, unless they start with it as in valid/loss.
         """
         self.flush_delayed()
         self.first_batch = split != self.split
@@ -51,9 +52,11 @@ class Run:
         self.step = step
         self.split = split
 
-    @property
-    def prefix(self):
-        return "" if self.split == TRAIN else f"{self.split}_"
+    def full_name(self, name: str) -> str:
+        first_word = re.split("[_/]", name)[0]
+        if self.split == TRAIN or first_word in (self.split, "valid", "validation"):
+            return name
+        return f"{self.split}_{name}"
 
     def is_log_step(self):
         if self.split != TRAIN:
@@ -63,12 +66,13 @@ class Run:
     def scalars(self, values, **options):
         if self.split is None:
             return
+        values = {self.full_name(name): value for name, value in values.items()}
         if self.writer.handles_scalars:
             self.writer.write_scalars(values, self.step, **options)
         elif self.split != TRAIN:
             for name, value in values.items():
-                total, count = self.totals.get(self.prefix + name, (0, 0))
-                self.totals[self.prefix + name] = (total + to_number(value), count + 1)
+                total, count = self.totals.get(name, (0, 0))
+                self.totals[name] = (total + to_number(value), count + 1)
         elif self.is_log_step():
             values = {name: to_number(value) for name, value in values.items()}
             self.writer.write_scalars(values, self.step, **options)
@@ -79,7 +83,7 @@ class Run:
 
     def write_media(self, name, tag, args, kwargs):
         value = self.write_fns[tag](*to_cpu(args), **to_cpu(kwargs))
-        self.writer.write_media(self.prefix + name, value, self.step)
+        self.writer.write_media(self.full_name(name), value, self.step)
 
     def delay(self, name, tag, reducer, kwargs):
         if self.split is None or not self.is_log_step():

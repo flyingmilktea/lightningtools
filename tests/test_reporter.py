@@ -224,3 +224,19 @@ def test_media_reaches_wandb_when_logging_every_step(fit, tmp_path, monkeypatch,
     output = "".join(capfd.readouterr())
     assert "Run summary" in output
     assert "less than" not in output
+
+
+def test_values_of_training_and_validation_have_different_names(fit):
+    class ReportingModule(ToyModule):
+        def compute_loss(self, *args, **kwargs):
+            reporter.report("value", 1.0)
+            reporter.report("valid/own", 1.0)
+            reporter.report("own", tag="media", value=1)
+            return super().compute_loss(*args, **kwargs)
+
+    trainer = fit(ReportingModule(), val=True)
+
+    names = set(trainer.callback_metrics)
+    assert {"value", "val_value", "valid/own", "valid/loss"} <= names
+    assert not any(name.startswith("val_valid") for name in names)
+    assert {"own", "val_own"} <= trainer.logger.media_names
