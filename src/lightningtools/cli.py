@@ -176,6 +176,7 @@ def check_config(cfg):
     """List everything that is missing at once, before loading anything."""
     module = cfg.get("lightning_module") or {}
     missing = []
+    # a subclass with arguments of its own may create its model from those
     if cfg.get("model") is None and "model" not in module and len(module) < 2:
         missing.append("`model`, a module or several by name")
     if cfg.get("data") is None:
@@ -248,6 +249,7 @@ def main(cfg: DictConfig):
     os.chdir(hydra.utils.get_original_cwd())
     check_config(cfg)
     L.seed_everything(cfg.get("seed", 42), workers=True)
+    # datasets may run models while they are created, for example to compute features
     with torch.no_grad():
         dm = build_data(cfg)
         trainer = build_trainer(cfg)

@@ -53,7 +53,7 @@ pipeline:
 `loss` can have several entries, which are added up. They also take `start_step`, and `scale` to
 multiply them with.
 
-`pipeline` is what runs in training and validation. `inference` is what gets exported, and is a
+`pipeline` is what runs in training and validation, unless there are several optimizers. `inference` is what gets exported, and is a
 list of nodes too. With one optimizer you can leave it out to use `pipeline`. With several, each
 optimizer has a complete pipeline of its own, including any augmentation, so `inference` has to
 be set:
@@ -72,6 +72,9 @@ inference:
 
 Optimizers take turns, one batch each. `same_batch: true` at the top level runs all of them on
 every batch.
+
+Validation only runs the pipeline and losses of the first optimizer, so put the one that matters
+most first. `metrics` are also only computed for that one, in training too.
 
 To use a module of another library in your own way, set `fn` to the path of a function. It
 gets the module as its first argument, and the weights keep their names:
