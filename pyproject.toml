@@ -1,6 +1,6 @@
 [project]
 name = "lightningtools"
-version = "1.0"
+version = "2.0"
 description = "Customization on top of pytorch-lightning for quick and easy experimentations"
 authors = [
     {name = "flyingmilktea", email = "dev@flyingmilktea.com"},
