@@ -87,7 +87,7 @@ def test_flow_matching_pipeline(tmp_path):
         )
         with torch.no_grad():
             expected = module(inputs)["wav"]
-        torch.testing.assert_close(pipeline(**inputs, **steps)["wav"], expected)
+        torch.testing.assert_close(pipeline(**inputs, settings=steps)["wav"], expected)
 
 
 def test_only_used_weights_are_exported(tmp_path):
@@ -283,7 +283,7 @@ def test_autoregressive_with_cache(tmp_path):
         prompt = torch.randint(20, shape)
         with torch.no_grad():
             expected = make_language_module(None, max_new_tokens=9)({"prompt": prompt})
-        actual = pipeline(prompt=prompt, max_new_tokens=9)["sample"]
+        actual = pipeline(prompt=prompt, settings={"max_new_tokens": 9})["sample"]
         assert torch.equal(actual, expected["sample"])
 
 
@@ -298,11 +298,11 @@ def test_forgotten_cache_dimension_fails_on_export(tmp_path):
 
 def test_cache_missing_from_example_is_not_ignored(tmp_path):
     module = make_language_module("cache", max_new_tokens=1)
-    example = {"prompt": torch.randint(20, (2, 5))}
+    example: Any = {"prompt": torch.randint(20, (2, 5))}
     export_pipeline(module, example, tmp_path / "deploy", CACHE_DIMS)
 
     with pytest.raises(ValueError, match=r"exported without \['cache'\]"):
-        load(tmp_path / "deploy")(**example, max_new_tokens=2)
+        load(tmp_path / "deploy")(**example, settings={"max_new_tokens": 2})
 
 
 class DataDependent(torch.nn.Module):
@@ -441,24 +441,50 @@ def test_load_module_averages_checkpoints(tmp_path):
 @pytest.mark.parametrize("steps", [9, torch.tensor([9, 9])])
 def test_batch_does_not_change_settings_of_samplers(tmp_path, steps):
     module, inputs = make_flow_module().eval(), flow_inputs(2)
+    batch: Any = inputs | {"steps": steps, "state": inputs["text"]}
     with torch.no_grad():
         expected = module(inputs)["wav"]
-        actual = module(inputs | {"steps": steps, "state": inputs["text"]})["wav"]
+        torch.testing.assert_close(module(batch)["wav"], expected)
+
+    export_pipeline(module, batch, tmp_path / "deploy")
+    pipeline = load(tmp_path / "deploy")
+    with pytest.warns(UserWarning, match="`steps` is also a setting"):
+        actual = pipeline(**batch)["wav"]
     torch.testing.assert_close(actual, expected)
 
-    export_pipeline(module, inputs | {"steps": steps}, tmp_path / "deploy")
+
+@pytest.mark.parametrize("steps", [9, torch.tensor(9)])
+def test_settings_of_exported_samplers_can_be_changed(tmp_path, steps):
+    module, inputs = make_flow_module().eval(), flow_inputs(2)
+    export_pipeline(module, inputs, tmp_path / "deploy")
     pipeline = load(tmp_path / "deploy")
-    torch.testing.assert_close(pipeline(**inputs)["wav"], expected)
+    node = module.get_inference_pipeline().nodes[1]
+    node.sampler = partial(samplers.euler, steps=9)
+    with torch.no_grad():
+        expected = module(inputs)["wav"]
+
+    actual = pipeline(**inputs, settings={"steps": steps})["wav"]
+
+    torch.testing.assert_close(actual, expected)
+    with pytest.raises(ValueError, match="'step'.* are not settings"):
+        pipeline(**inputs, settings={"step": 9})
 
 
-def test_autoregressive_with_tokens_in_batch():
+def test_input_cannot_be_called_settings(tmp_path):
+    with pytest.raises(ValueError, match="rename that input"):
+        export_pipeline(make_flow_module(), {"settings": 1}, tmp_path / "deploy")
+
+
+@pytest.mark.parametrize("name", ["tokens", "eos", "cache"])
+def test_autoregressive_with_names_of_settings_in_batch(name):
     def network(tokens):
         return {"logits": torch.nn.functional.one_hot(tokens + 1, 10).float()}
 
     sampler = partial(samplers.autoregressive, max_new_tokens=2)
-    batch = {"prompt": torch.tensor([[1]]), "tokens": torch.tensor([[7]])}
+    batch = {"prompt": torch.tensor([[1], [1]]), name: torch.tensor([[7], [7]])}
 
-    assert call_sampler(sampler, network, batch)["sample"].tolist() == [[1, 2, 3]]
+    sample = call_sampler(sampler, network, batch)["sample"]
+    assert sample.tolist() == [[1, 2, 3], [1, 2, 3]]
 
 
 class OwnSampler:

@@ -5,6 +5,7 @@ models that were exported as weights.
 import importlib
 import inspect
 import json
+import warnings
 from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
@@ -18,30 +19,36 @@ MANIFEST = "manifest.json"
 FORMAT_VERSION = 1
 
 
+def get_settings(sampler: Callable[..., Any]) -> set[str]:
+    """Arguments that have a default or are set in the config. All others are inputs."""
+    parameters = inspect.signature(sampler).parameters
+    settings = {k for k, p in parameters.items() if p.default is not p.empty}
+    if isinstance(sampler, partial):
+        settings |= set(sampler.keywords)
+    return settings
+
+
+def reads_input(sampler: Callable[..., Any], name: str) -> bool:
+    parameters = inspect.signature(sampler).parameters
+    network_name, *names = parameters
+    takes_everything = any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+    if name == network_name or name in get_settings(sampler):
+        return False
+    return name in names or takes_everything
+
+
 def call_sampler(
     sampler: Callable[..., Any],
     network: Callable[..., dict[str, Any]],
     values: Mapping[str, Any],
-    can_override: bool = False,
+    settings: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Settings of the sampler are arguments that are set in the config, or have another
-    default than None. A batch can have values with the same names, which are not meant for
-    them. With can_override, values that are not tensors replace settings.
+    """values are never used for settings, since a batch can have the same names. Those
+    in settings replace the ones of the config.
     """
-    parameters = inspect.signature(sampler).parameters
-    network_name, *names = parameters
-    takes_everything = any(p.kind is p.VAR_KEYWORD for p in parameters.values())
-    settings = set(sampler.keywords) if isinstance(sampler, partial) else set()
-    for name, parameter in parameters.items():
-        if parameter.default is not parameter.empty and parameter.default is not None:
-            settings.add(name)
-    values = {
-        k: v
-        for k, v in values.items()
-        if (k in names or (takes_everything and k != network_name))
-        and (k not in settings or (can_override and not isinstance(v, torch.Tensor)))
-    }
-    result = sampler(network, **values)
+    inputs = {k: v for k, v in values.items() if reads_input(sampler, k)}
+    changed = {k: v for k, v in (settings or {}).items() if k in get_settings(sampler)}
+    result = sampler(network, **inputs, **changed)
     return result if isinstance(result, dict) else {"sample": result}
 
 
@@ -150,21 +157,31 @@ class InferencePipeline:
             network = load_network(path, node, device)
             self.nodes.append((network, load_sampler(node["sampler"])))
 
-    def __call__(self, /, **inputs: Any) -> dict[str, Any]:
-        return self.run(inputs)
-
     @torch.no_grad()
-    def run(
-        self, inputs: Mapping[str, Any], can_override: bool = True
+    def __call__(
+        self, /, *, settings: Mapping[str, Any] | None = None, **inputs: Any
     ) -> dict[str, Any]:
-        """can_override lets inputs such as steps replace settings of samplers."""
+        """settings replaces arguments of samplers, such as {"steps": 50}."""
+        known: set[str] = set()
+        for _, sampler in self.nodes:
+            known |= set() if sampler is None else get_settings(sampler)
+        if unknown := sorted(set(settings or ()) - known):
+            raise ValueError(
+                f"{unknown} are not settings of a sampler, pick from {sorted(known)}."
+            )
+        for name in sorted(known & set(inputs)):
+            warnings.warn(
+                f"`{name}` is also a setting of a sampler, which inputs do not change. "
+                f"Use settings={{'{name}': ...}} for that.",
+                stacklevel=3,  # no_grad adds a level
+            )
         outputs: dict[str, Any] = {}
         for network, sampler in self.nodes:
             values = {**inputs, **outputs}
             if sampler is None:
                 outputs |= network(**values)
             else:
-                outputs |= call_sampler(sampler, network, values, can_override)
+                outputs |= call_sampler(sampler, network, values, settings)
         return outputs
 
 

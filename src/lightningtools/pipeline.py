@@ -1,6 +1,5 @@
 """Pipelines and losses, wired by the names of values."""
 
-import inspect
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from typing import Any
@@ -9,7 +8,7 @@ import torch
 from loguru import logger
 
 from lightningtools.binding import BoundCall, MissingInputError
-from lightningtools.runtime import call_sampler
+from lightningtools.runtime import call_sampler, reads_input
 
 # passed to every function in addition to the values of the batch
 RESERVED_NAMES = {"step", "optimizer_idx"}
@@ -84,10 +83,7 @@ class Node:
             return True
         if self.sampler is None:
             return False
-        parameters = inspect.signature(self.sampler).parameters
-        return name in parameters or any(
-            p.kind is p.VAR_KEYWORD for p in parameters.values()
-        )
+        return reads_input(self.sampler, name)
 
     def __call__(self, values):
         with torch.no_grad() if self.freeze else nullcontext():

@@ -1,7 +1,9 @@
 """Loops around a network for inference. Only depends on torch.
 
-A sampler is any function that takes a network as its first argument, followed by values
-from the batch, previous outputs or the config. The network is called with keyword
+A sampler is any function that takes a network as its first argument, followed by inputs and
+settings. Inputs are arguments without a default, which are values of the batch or previous
+outputs. Settings are those with a default, and are only set in the config. **kwargs gets all
+other values, also for inputs that are optional. The network is called with keyword
 arguments and returns a dict, same as methods in a pipeline. Arguments that the network
 does not have are ignored. Samplers return a dict, or a single value that will be named `sample`.
 """

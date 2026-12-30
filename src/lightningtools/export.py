@@ -229,6 +229,10 @@ def export_pipeline(
     """
     if not hasattr(torch.export.Dim, "DYNAMIC"):
         raise RuntimeError(f"export needs torch 2.6 or newer, not {torch.__version__}.")
+    if "settings" in example:
+        raise ValueError(
+            "`settings` changes samplers of exported pipelines, rename that input."
+        )
     path = Path(path)
     if path.exists() and any(path.iterdir()):
         raise FileExistsError(f"{path} is not empty.")
@@ -269,7 +273,7 @@ def export_pipeline(
         }
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
         torch.manual_seed(0)
-        assert_same_outputs(outputs, load(tmp).run(example, can_override=False))
+        assert_same_outputs(outputs, load(tmp)(**example))
         shutil.copytree(tmp, path, dirs_exist_ok=True)
     logger.info(f"exported {[node['name'] for node in exported]} to {path}")
 

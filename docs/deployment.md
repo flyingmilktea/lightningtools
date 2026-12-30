@@ -31,8 +31,16 @@ sampler:
   cache: cache  # optional, an output that the network takes back for the next token
 ```
 
-Settings such as `steps` are never taken from the batch in training. An exported pipeline lets
-you change them for each call, as in `pipeline(noise=noise, steps=50)`.
+Arguments of a sampler without a default, such as `noise`, are values of the batch or of nodes
+before it. Those with a default, such as `steps`, are settings. They are only set in the config,
+even if the batch has a value with the same name. For an input that is optional, add `**kwargs`
+to your sampler, which gets all values that are left.
+
+An exported pipeline lets you change settings for each call:
+
+```python
+pipeline(noise=noise, settings={"steps": 50})
+```
 
 Export options in the config:
 
