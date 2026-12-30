@@ -15,7 +15,7 @@ from lightningtools.export import (
     get_model_configs,
     load_module,
 )
-from lightningtools.runtime import load
+from lightningtools.runtime import call_sampler, load
 from lightningtools.trainer import BaseLightningModule
 
 
@@ -79,8 +79,11 @@ def test_flow_matching_pipeline(tmp_path):
 
     inputs = flow_inputs(7)
     for steps in ({}, {"steps": 11}):
+        module.inference_pipeline.nodes[1].sampler = partial(
+            samplers.euler, **({"steps": 4} | steps)
+        )
         with torch.no_grad():
-            expected = module(inputs | steps)["wav"]
+            expected = module(inputs)["wav"]
         torch.testing.assert_close(pipeline(**inputs, **steps)["wav"], expected)
 
 
@@ -430,3 +433,26 @@ def test_load_module_averages_checkpoints(tmp_path):
         value(cfg, checkpoints=f"{tmp_path}/epoch=1.ckpt", decay=0.5)
     with pytest.raises(ValueError, match="last_ckpt"):
         value(cfg)
+
+
+@pytest.mark.parametrize("steps", [9, torch.tensor([9, 9])])
+def test_batch_does_not_change_settings_of_samplers(tmp_path, steps):
+    module, inputs = make_flow_module().eval(), flow_inputs(2)
+    with torch.no_grad():
+        expected = module(inputs)["wav"]
+        actual = module(inputs | {"steps": steps, "state": inputs["text"]})["wav"]
+    torch.testing.assert_close(actual, expected)
+
+    export_pipeline(module, inputs | {"steps": steps}, tmp_path / "deploy")
+    pipeline = load(tmp_path / "deploy")
+    torch.testing.assert_close(pipeline(**inputs)["wav"], expected)
+
+
+def test_autoregressive_with_tokens_in_batch():
+    def network(tokens):
+        return {"logits": torch.nn.functional.one_hot(tokens + 1, 10).float()}
+
+    sampler = partial(samplers.autoregressive, max_new_tokens=2)
+    batch = {"prompt": torch.tensor([[1]]), "tokens": torch.tensor([[7]])}
+
+    assert call_sampler(sampler, network, batch)["sample"].tolist() == [[1, 2, 3]]

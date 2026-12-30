@@ -31,6 +31,9 @@ sampler:
   cache: cache  # optional, an output that the network takes back for the next token
 ```
 
+Settings such as `steps` are never taken from the batch in training. An exported pipeline lets
+you change them for each call, as in `pipeline(noise=noise, steps=50)`.
+
 Export options in the config:
 
 ```yaml

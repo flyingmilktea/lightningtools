@@ -263,7 +263,7 @@ def export_pipeline(
         }
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
         torch.manual_seed(0)
-        assert_same_outputs(outputs, load(tmp)(**example))
+        assert_same_outputs(outputs, load(tmp).run(example, can_override=False))
         shutil.copytree(tmp, path, dirs_exist_ok=True)
     logger.info(f"exported {[node['name'] for node in exported]} to {path}")
 

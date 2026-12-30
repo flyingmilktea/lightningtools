@@ -22,12 +22,25 @@ def call_sampler(
     sampler: Callable[..., Any],
     network: Callable[..., dict[str, Any]],
     values: Mapping[str, Any],
+    can_override: bool = False,
 ) -> dict[str, Any]:
+    """Settings of the sampler are arguments that are set in the config, or have another
+    default than None. A batch can have values with the same names, which are not meant for
+    them. With can_override, values that are not tensors replace settings.
+    """
     parameters = inspect.signature(sampler).parameters
-    if all(p.kind is not p.VAR_KEYWORD for p in parameters.values()):
-        # without the network, which is the first one
-        names = list(parameters)[1:]
-        values = {k: v for k, v in values.items() if k in names}
+    network_name, *names = parameters
+    takes_everything = any(p.kind is p.VAR_KEYWORD for p in parameters.values())
+    settings = set(sampler.keywords) if isinstance(sampler, partial) else set()
+    for name, parameter in parameters.items():
+        if parameter.default is not parameter.empty and parameter.default is not None:
+            settings.add(name)
+    values = {
+        k: v
+        for k, v in values.items()
+        if (k in names or (takes_everything and k != network_name))
+        and (k not in settings or (can_override and not isinstance(v, torch.Tensor)))
+    }
     result = sampler(network, **values)
     return result if isinstance(result, dict) else {"sample": result}
 
@@ -137,15 +150,21 @@ class InferencePipeline:
             network = load_network(path, node, device)
             self.nodes.append((network, load_sampler(node["sampler"])))
 
-    @torch.no_grad()
     def __call__(self, /, **inputs: Any) -> dict[str, Any]:
+        return self.run(inputs)
+
+    @torch.no_grad()
+    def run(
+        self, inputs: Mapping[str, Any], can_override: bool = True
+    ) -> dict[str, Any]:
+        """can_override lets inputs such as steps replace settings of samplers."""
         outputs: dict[str, Any] = {}
         for network, sampler in self.nodes:
-            values = inputs | outputs
+            values = {**inputs, **outputs}
             if sampler is None:
                 outputs |= network(**values)
             else:
-                outputs |= call_sampler(sampler, network, values)
+                outputs |= call_sampler(sampler, network, values, can_override)
         return outputs
 
 
