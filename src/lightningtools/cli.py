@@ -158,9 +158,10 @@ def check_names(cfg):
     """Projects can have settings of their own at the top level, so only names that look
     like a misspelled one are an error. They would be ignored otherwise.
     """
+    used = TOP_LEVEL_KEYS
     if "model" in (cfg.get("lightning_module") or {}):
-        return
-    unused = [str(key) for key in TOP_LEVEL_KEYS if key not in cfg]
+        used = used - MODULE_KEYS  # split_module_config rejects those
+    unused = [str(key) for key in used if key not in cfg]
     for key in set(map(str, cfg)) - TOP_LEVEL_KEYS:
         if match := difflib.get_close_matches(key, unused, 1, cutoff=0.85):
             raise ValueError(

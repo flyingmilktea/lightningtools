@@ -9,6 +9,21 @@ lightning_module: {_target_: my_project.MyModule}
 Inherit from `BaseLightningModule` to add things such as `log_eval`, and keep the rest of the
 config as it is. Arguments of your own go next to `_target_`.
 
+Instead of the top level, the settings of the module can also all be in `lightning_module`. That is
+useful if they refer to config groups of your project:
+
+```yaml
+lightning_module:
+  _target_: my_project.MyModule
+  model: ${networks.modules}
+  pipeline: ${networks.pipeline}
+  loss: ${losses}
+  optimizer: {_target_: torch.optim.AdamW, lr: 1e-3}
+```
+
+Pick one of the two. With `model` in `lightning_module`, settings of the module at the top level
+are an error, also on the command line: use `lightning_module.print_results=true`.
+
 ## Reporting from model code
 
 ```python

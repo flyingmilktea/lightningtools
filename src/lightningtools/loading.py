@@ -106,6 +106,12 @@ def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
         config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
         # plain lists and dicts, which is what most functions and modules expect
         convert = {"_convert_": "all"}
+    # projects can have a `model` at the top level that lightning_module refers to
+    elif unused := sorted(k for k in cfg if k in MODULE_KEYS - {"model"}):
+        raise ValueError(
+            f"{unused} at the top level of the config are not used, since `model` is in "
+            "`lightning_module`. Move them there too."
+        )
     clip = (cfg.get("trainer") or {}).get("gradient_clip_val")
     if clip is not None:
         if config.get("gradient_clip_val") not in (None, clip):

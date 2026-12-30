@@ -8,6 +8,7 @@ from conftest import ToyModule
 from loguru import logger
 from omegaconf import OmegaConf
 
+from lightningtools.cli import check_names
 from lightningtools.loading import (
     average_checkpoints,
     build_module,
@@ -229,3 +230,34 @@ def test_sampler_that_is_a_class_is_created():
     )
 
     assert node["sampler"].scale == 2
+
+
+MODULE_IN_ONE_PLACE = """
+model: {name: a group of the project}
+lightning_module:
+  model: {_target_: torch.nn.Linear, in_features: 4, out_features: 1}
+  inputs: {input: x}
+  output: y
+  loss: {l: {fn: torch.abs, inputs: {input: y}}}
+"""
+
+
+def test_settings_of_the_module_in_two_places():
+    cfg: Any = OmegaConf.create(MODULE_IN_ONE_PLACE)
+    module: Any = build_module(cfg)
+    assert module.model.in_features == 4
+
+    cfg.print_results = True
+    cfg.metrics = {"m": "torch.numel"}
+    with pytest.raises(ValueError, match=r"\['metrics', 'print_results'\] at the top"):
+        build_module(cfg)
+
+
+def test_misspelled_setting_next_to_a_complete_module():
+    cfg: Any = OmegaConf.create(MODULE_IN_ONE_PLACE)
+    cfg.losses = {}  # close to `loss`, which would not be used here either
+    check_names(cfg)
+
+    cfg.traner = {}
+    with pytest.raises(ValueError, match="did you mean `trainer`"):
+        check_names(cfg)
