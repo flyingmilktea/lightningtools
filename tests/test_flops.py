@@ -5,7 +5,7 @@ from typing import Any
 import lightning as L
 import pytest
 import torch
-from conftest import ToyDataset, ToyModule
+from conftest import ToyDataset, ToyModule, needs_newer_lightning
 from lightning.pytorch.callbacks import ModelSummary
 from loguru import logger
 
@@ -34,6 +34,7 @@ def count(fit):
     return _count
 
 
+@needs_newer_lightning
 def test_all_modules_of_training_are_counted(count):
     """Inference only has g. A linear layer with 4 inputs has 4 multiplications, which
     torch counts as 8.
@@ -99,6 +100,7 @@ def test_streams_are_not_read(count):
     assert trainer.global_step == 4
 
 
+@needs_newer_lightning
 def test_errors_do_not_stop_training(count):
     messages: list[Any] = []
     handler = logger.add(messages.append, format="{message}")

@@ -1218,14 +1218,14 @@ examples = [
 requires-dist = [
     { name = "hydra-core", marker = "python_full_version >= '3.14' and extra == 'train'", specifier = ">=1.4.0rc3,<1.5" },
     { name = "hydra-core", marker = "extra == 'train'", specifier = ">=1.3.2,<1.5" },
-    { name = "lightning", marker = "extra == 'train'", specifier = ">=2.1.3" },
-    { name = "loguru", marker = "extra == 'train'" },
-    { name = "munch", marker = "extra == 'train'" },
-    { name = "numpy", marker = "extra == 'train'" },
-    { name = "ray", extras = ["data"], marker = "extra == 'ray'", specifier = ">=2.9.0" },
-    { name = "rich", marker = "extra == 'train'" },
+    { name = "lightning", marker = "extra == 'train'", specifier = ">=2.4" },
+    { name = "loguru", marker = "extra == 'train'", specifier = ">=0.7" },
+    { name = "munch", marker = "extra == 'train'", specifier = ">=4.0" },
+    { name = "numpy", marker = "extra == 'train'", specifier = ">=1.26" },
+    { name = "ray", extras = ["data"], marker = "extra == 'ray'", specifier = ">=2.35" },
+    { name = "rich", marker = "extra == 'train'", specifier = ">=13.7" },
     { name = "torch", specifier = ">=2.2" },
-    { name = "wandb", marker = "extra == 'train'" },
+    { name = "wandb", marker = "extra == 'train'", specifier = ">=0.17" },
 ]
 provides-extras = ["train", "ray"]
 
@@ -1239,7 +1239,7 @@ dev = [
 ]
 examples = [
     { name = "datasets", specifier = ">=5.2.0" },
-    { name = "pillow" },
+    { name = "pillow", specifier = ">=10" },
 ]
 
 [[package]]

@@ -111,7 +111,7 @@ def test_other_objects_in_checkpoints_are_still_refused(tmp_path):
 
     with (
         ignore_pickled_optimizers(tmp_path / "x.ckpt"),
-        pytest.raises(pickle.UnpicklingError, match="Unknown"),
+        pytest.raises(pickle.UnpicklingError, match="Unknown|Re-running `torch.load`"),
     ):
         torch.load(tmp_path / "x.ckpt", weights_only=True)
 

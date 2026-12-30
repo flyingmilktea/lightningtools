@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 import torch
+from conftest import needs_export
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
@@ -17,6 +18,8 @@ from lightningtools.export import (
 )
 from lightningtools.runtime import call_sampler, load
 from lightningtools.trainer import BaseLightningModule
+
+pytestmark = needs_export
 
 
 class Velocity(torch.nn.Module):

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 import torch
-from conftest import find_project, project_env
+from conftest import find_project, needs_export, needs_save_on_exception, project_env
 from lightning.pytorch.callbacks import ModelCheckpoint
 from loguru import logger
 from omegaconf import OmegaConf
@@ -79,6 +79,8 @@ def test_use_case_trains_and_exports(fit, load_config, tmp_path, name):
     with torch.no_grad():
         expected = module(batch)[output]
     assert expected.shape == shape
+    if needs_export.args[0]:
+        return
     dynamic = load_config(name).get("export", {}).get("dynamic")
     export_pipeline(module, batch, tmp_path / "deploy", dynamic)
     torch.testing.assert_close(load(tmp_path / "deploy")(**batch)[output], expected)
@@ -571,6 +573,7 @@ def test_ambiguous_config_is_rejected(overrides):
         make_simple_module(**overrides)
 
 
+@needs_save_on_exception
 def test_interrupted_training_saves_a_checkpoint(tmp_path):
     result = subprocess.run(
         [
@@ -623,6 +626,7 @@ def test_export_uses_averaged_weights(fit, load_config, tmp_path):
 
 @pytest.mark.parametrize("form", [bool, list, dict])
 def test_compile_only_in_training(fit, load_config, tmp_path, form):
+    torch.compiler.reset()  # it stops compiling the same code after a few tests
     calls = []
 
     def backend(graph, inputs):
@@ -659,6 +663,7 @@ def test_compile_of_unknown_module_is_rejected(load_config):
         build_module(load_config("gan", "+compile=[generater]"))
 
 
+@needs_export
 def test_train_only_node_is_left_out_elsewhere(fit, load_config, tmp_path):
     seen: set[tuple[bool, bool]] = set()
     cfg = load_config("chain")

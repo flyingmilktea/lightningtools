@@ -1,3 +1,4 @@
+import inspect
 import os
 from pathlib import Path
 from typing import Any
@@ -6,11 +7,24 @@ import lightning as L
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
+from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import Logger
+from lightning.pytorch.utilities.model_summary import ModelSummary
 
 from lightningtools import reporter
 from lightningtools.cli import adapt_overrides
 from lightningtools.trainer import BaseLightningModule
+
+needs_export = pytest.mark.skipif(
+    not hasattr(torch.export.Dim, "DYNAMIC"), reason="export needs torch 2.6"
+)
+needs_save_on_exception = pytest.mark.skipif(
+    "save_on_exception" not in inspect.signature(ModelCheckpoint).parameters,
+    reason="needs lightning 2.5.3",
+)
+needs_newer_lightning = pytest.mark.skipif(
+    not hasattr(ModelSummary, "total_flops"), reason="lightning is too old"
+)
 
 ROOT = Path(__file__).parent.parent
 # configs of both can use the python files of both

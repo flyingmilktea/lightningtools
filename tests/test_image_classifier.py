@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import needs_export
 
 PROJECT = Path(__file__).parent / "image_classifier"
 
@@ -59,6 +60,7 @@ def test_training_learns(trained):
     assert losses[-1] < 0.3
 
 
+@needs_export
 def test_export_runs_with_only_torch(trained, tmp_path):
     (ckpt,) = trained.rglob("*.ckpt")
     # hydra needs = in values to be escaped

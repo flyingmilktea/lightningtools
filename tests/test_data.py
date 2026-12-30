@@ -4,7 +4,7 @@ import lightning as L
 import numpy as np
 import pytest
 import torch
-from conftest import ToyDataset, ToyModule
+from conftest import ToyDataset, ToyModule, needs_newer_lightning
 from loguru import logger
 from omegaconf import OmegaConf
 from torch.utils.data import default_collate, default_convert
@@ -128,6 +128,7 @@ class RecordLabels(L.LightningModule):
         return torch.optim.SGD(self.parameters(), lr=0.1)
 
 
+@needs_newer_lightning  # others start the loader twice, which skips an order
 def test_streaming_order_continues_on_resume(fit, digits, tmp_path):
     def make_datamodule():
         return DataModule(train=digits.to_iterable_dataset(), batch_size=10)
