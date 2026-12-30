@@ -378,7 +378,10 @@ class BaseLightningModule(L.LightningModule):
             return None
         model_output, loss_dict, logs = result
         reporter.report_dict({f"valid/{k}": v for k, v in logs.items()})
-        if hasattr(self, "log_eval") and batch_idx == 0:
+        is_overridden = (
+            getattr(self.log_eval, "__func__", None) is not BaseLightningModule.log_eval
+        )
+        if is_overridden and batch_idx == 0:
             self.run_log_eval(batch, model_output)
         return {
             "loss_dict": self.name_losses(self.optimizer_order[0], loss_dict),
@@ -386,13 +389,24 @@ class BaseLightningModule(L.LightningModule):
             TOTAL: loss_dict[TOTAL],
         }
 
+    def log_eval(
+        self,
+        batch: dict[str, Any],
+        model_output: dict[str, Any],
+        inference_output: Any,
+    ) -> None:
+        """Override this to report samples for the first batch of each validation.
+
+        batch and model_output have the whole batch, with outputs of the validation
+        pipeline. inference_output is what forward returns for only its first sample.
+        Inference does not run if this is not overridden.
+        """
+
     def run_log_eval(self, batch, model_output):
         try:
             with reporter.pause():
                 model_inference_output = self.forward(first_sample(batch))
-            self.log_eval(  # ty: ignore
-                batch, model_output, model_inference_output
-            )
+            self.log_eval(batch, model_output, model_inference_output)
         except Exception as e:  # by default, eval logging must not stop training
             if self.raise_eval_errors:
                 raise

@@ -6,8 +6,18 @@
 lightning_module: {_target_: my_project.MyModule}
 ```
 
-Inherit from `BaseLightningModule` to add things such as `log_eval`, and keep the rest of the
-config as it is. Arguments of your own go next to `_target_`.
+Inherit from `BaseLightningModule` to add things, and keep the rest of the config as it is.
+Arguments of your own go next to `_target_`.
+
+Override `log_eval` to log samples. It is called for the first batch of each validation:
+
+```python
+class MyModule(BaseLightningModule):
+    def log_eval(self, batch, model_output, inference_output):
+        # inference only runs for the first sample of the batch
+        reporter.report("generated", tag="audio", wav=inference_output["wav"][0])
+        reporter.report("target", tag="audio", wav=batch["wav"][0])
+```
 
 Instead of the top level, the settings of the module can also all be in `lightning_module`. That is
 useful if they refer to config groups of your project:

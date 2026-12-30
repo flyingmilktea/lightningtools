@@ -152,3 +152,25 @@ def test_gradients_are_clipped_without_loss_scale(fit, scale):
 
     moved = [(a - b.detach()).flatten() for a, b in zip(before, module.parameters())]
     assert torch.cat(moved).norm() == pytest.approx(0.5, rel=1e-3)
+
+
+def test_inference_only_runs_for_log_eval(fit):
+    class Module(ToyModule):
+        calls = 0
+
+        def forward(self, batch):
+            self.calls += 1
+            return super().forward(batch)
+
+    class LoggingModule(Module):
+        def log_eval(self, batch, model_output, inference_output):
+            sizes.append([len(batch["x"]), len(inference_output["y_g"])])
+
+    sizes = []
+    module, logging_module = Module(), LoggingModule()
+    # counting FLOPs replaces forward
+    fit(module, val=True, enable_model_summary=False)
+    fit(logging_module, val=True, enable_model_summary=False)
+
+    assert (module.calls, logging_module.calls) == (0, 1)
+    assert sizes == [[2, 1]]
