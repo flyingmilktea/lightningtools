@@ -44,7 +44,7 @@ reporter.report("sample", tag="audio", wav=wav)  # after reporter.register("audi
 ```
 
 In validation and testing, `val_` or `test_` is added in front of the name, unless it already
-starts with the split, such as `valid/loss`.
+has it, or is grouped by the split as in `valid/loss`.
 
 It does nothing in deployment. For your own `Trainer` with a plain `LightningModule`, add
 `lightningtools.ReporterCallback()` to its callbacks. Without lightning:

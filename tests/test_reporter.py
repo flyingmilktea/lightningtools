@@ -232,6 +232,7 @@ def test_values_of_training_and_validation_have_different_names(fit):
         def compute_loss(self, *args, **kwargs):
             reporter.report("value", 1.0)
             reporter.report("valid/own", 1.0)
+            reporter.report("valid_frames", 1.0)
             reporter.report("own", tag="media", value=1)
             return super().compute_loss(*args, **kwargs)
 
@@ -239,5 +240,6 @@ def test_values_of_training_and_validation_have_different_names(fit):
 
     names = set(trainer.callback_metrics)
     assert {"value", "val_value", "valid/own", "valid/loss"} <= names
-    assert not any(name.startswith("val_valid") for name in names)
+    assert {"valid_frames", "val_valid_frames"} <= names
+    assert not any(name.startswith("val_valid/") for name in names)
     assert {"own", "val_own"} <= trainer.logger.media_names

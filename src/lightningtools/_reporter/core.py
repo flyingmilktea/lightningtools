@@ -5,7 +5,6 @@ active run, which knows the current step and where to write. Without an active r
 in deployment, reporting does nothing.
 """
 
-import re
 import sys
 import warnings
 from collections.abc import Callable, Mapping
@@ -43,7 +42,7 @@ class Run:
     def set_step(self, step: int, split: str = TRAIN) -> None:
         """Call before each batch. In other splits than train, step is the training step
         reached so far, scalars are averaged, media is only logged for the first batch, and
-        the split is added in front of names, unless they start with it as in valid/loss.
+        the split is added in front of names, unless they have it as in test_loss or valid/loss.
         """
         self.flush_delayed()
         self.first_batch = split != self.split
@@ -53,8 +52,8 @@ class Run:
         self.split = split
 
     def full_name(self, name: str) -> str:
-        first_word = re.split("[_/]", name)[0]
-        if self.split == TRAIN or first_word in (self.split, "valid", "validation"):
+        named = (f"{self.split}_", f"{self.split}/", "valid/", "validation/")
+        if self.split == TRAIN or name.startswith(named):
             return name
         return f"{self.split}_{name}"
 
