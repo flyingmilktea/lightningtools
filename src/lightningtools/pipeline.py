@@ -147,13 +147,33 @@ class Pipeline:
         return outputs
 
 
+def collect_results(
+    calls: Iterable[Any],
+    values: Mapping[str, Any],
+    skipped: Iterable[tuple[Node, str]] | None,
+    warnings: OverwriteWarnings,
+    kind: str,
+) -> dict[str, Any]:
+    """Results by name of functions that do not use each other's results."""
+    results: dict[str, Any] = {}
+    for call in calls:
+        try:
+            result = call(**values)
+        except MissingInputError as error:
+            raise explain_missing(error, skipped) from None
+        warnings.check(call.name, result, results, f"another {kind} has returned.")
+        results |= result
+    return results
+
+
 class Loss:
     def __init__(self, call: BoundCall, scale: float = 1, start_step: int = -1):
         self.call = call
+        self.name = call.name
         self.scale = scale
         self.start_step = start_step
 
-    def __call__(self, values: Mapping[str, Any]) -> dict[str, Any]:
+    def __call__(self, /, **values: Any) -> dict[str, Any]:
         return {k: v * self.scale for k, v in self.call(**values).items()}
 
 
@@ -167,24 +187,16 @@ class MetricSet:
     def __call__(
         self,
         /,
-        step: int = 0,
         skipped: Iterable[tuple[Node, str]] | None = None,
         **values: Any,
     ) -> dict[str, Any]:
-        results: dict[str, Any] = {}
-        for metric in self.metrics:
-            try:
-                result = metric(**values, step=step)
-            except MissingInputError as error:
-                raise explain_missing(error, skipped) from None
-            hint = "another metric has returned."
-            self.warnings.check(metric.name, result, results, hint)
-            results |= result
-        return results
+        return collect_results(
+            self.metrics, values, skipped, self.warnings, kind="metric"
+        )
 
 
 class LossSet:
-    """Computes named losses."""
+    """Computes named losses, except those before their start_step."""
 
     def __init__(self, losses: Iterable[Loss]):
         self.losses = list(losses)
@@ -197,15 +209,6 @@ class LossSet:
         skipped: Iterable[tuple[Node, str]] | None = None,
         **values: Any,
     ) -> dict[str, Any]:
-        results: dict[str, Any] = {}
-        for loss in self.losses:
-            if step < loss.start_step:
-                continue
-            try:
-                result = loss(values | {"step": step})
-            except MissingInputError as error:
-                raise explain_missing(error, skipped) from None
-            name = loss.call.name
-            self.warnings.check(name, result, results, "another loss has returned.")
-            results |= result
-        return results
+        active = [loss for loss in self.losses if step >= loss.start_step]
+        values["step"] = step
+        return collect_results(active, values, skipped, self.warnings, kind="loss")
