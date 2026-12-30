@@ -881,3 +881,9 @@ def test_reserved_names_are_rejected(name):
         module.compute_loss("main", {"x": torch.ones(2, 4)})
     with pytest.raises(ValueError, match=f"'{name}'.* in the batch are reserved"):
         module.compute_loss("main", {"x": torch.ones(2, 4), name: 1})
+
+
+@pytest.mark.parametrize("repeat", [0, -1, 1.5])
+def test_wrong_repeat_is_rejected(load_config, repeat):
+    with pytest.raises(ValueError, match=f"repeat of optimizer d .*not `{repeat}`"):
+        build_module(load_config("gan", f"+optimizers.d.repeat={repeat}"))

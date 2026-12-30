@@ -205,6 +205,11 @@ def check_optimizer(name: str, config: Mapping[str, Any]) -> None:
         interval not in (None, "step", "epoch"),
         f"scheduler_interval is `step` or `epoch`, not `{interval}`.",
     )
+    repeat = config.get("repeat", 1)
+    reject(
+        not isinstance(repeat, int) or repeat < 1,
+        f"repeat of optimizer {name} is a number of turns from 1, not `{repeat}`.",
+    )
     where = "" if name == OPTIMIZER_NAME else f"optimizers.{name}."
     for key in ("pipeline", "loss"):
         reject(not config.get(key), f"`{where}{key}` is missing or empty.")
