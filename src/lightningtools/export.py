@@ -1,5 +1,6 @@
 """Export the inference pipeline of a trained module, to be run without training code."""
 
+import inspect
 import json
 import shutil
 import tempfile
@@ -66,6 +67,11 @@ def describe_sampler(sampler: Any) -> dict[str, Any] | None:
     }
     if args:
         raise ValueError(f"set the arguments of sampler {sampler} by name.")
+    if not inspect.isfunction(fn):
+        raise ValueError(
+            f"the sampler {type(fn).__name__} is an object, but only functions can be "
+            "exported. Write it as a function, with its settings as arguments."
+        )
     return {"target": import_path(fn, f"sampler {sampler}"), "kwargs": kwargs}
 
 

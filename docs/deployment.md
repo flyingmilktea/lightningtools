@@ -20,7 +20,7 @@ logits = pipeline(image=images)["logits"]
 
 ## Samplers and options
 
-Set a sampler for models that run in a loop, or write your own as a function or a class, see
+Set a sampler for models that run in a loop, or write your own as a function, see
 [samplers.py](../src/lightningtools/samplers.py). It goes next to `model`, or on a node of
 `inference`:
 

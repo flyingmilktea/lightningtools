@@ -456,3 +456,13 @@ def test_autoregressive_with_tokens_in_batch():
     batch = {"prompt": torch.tensor([[1]]), "tokens": torch.tensor([[7]])}
 
     assert call_sampler(sampler, network, batch)["sample"].tolist() == [[1, 2, 3]]
+
+
+class OwnSampler:
+    def __call__(self, network, noise):
+        return network(x=noise)
+
+
+def test_sampler_that_is_an_object_is_explained():
+    with pytest.raises(ValueError, match="OwnSampler is an object, but only functions"):
+        describe_sampler(OwnSampler())
