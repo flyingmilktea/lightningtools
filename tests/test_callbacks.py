@@ -11,7 +11,7 @@ from lightningtools.callbacks import OutlierDetector, WarmerScheduler
 def test_outlier_detector_ignores_skipped_steps(fit, tmp_path):
     module: Any = ToyModule()
     # an empty loss set makes training_step and validation_step return None
-    module.losses = {"g": lambda **kwargs: {}, "val": lambda **kwargs: {}}
+    module.losses = {"g": lambda **kwargs: {}}
     detector = OutlierDetector(tmp_path / "outliers", log_key="x")
 
     trainer = fit(module, val=True, callbacks=[detector])
@@ -63,7 +63,6 @@ def test_outliers_of_several_optimizers(fit, tmp_path, same_batch):
     # two losses with the same name
     for name in ("g", "d"):
         module.losses[name] = lambda y=f"y_{name}", **values: {"adv": values[y] ** 2}
-    module.losses["val"] = module.losses["g"]
     detector: Any = OutlierDetector(tmp_path, "key", start_log=0, sd_threshold=-100)
     samples = [{"x": torch.rand(4), "key": str(i)} for i in range(8)]
     loader = torch.utils.data.DataLoader(samples, batch_size=2)  # ty: ignore

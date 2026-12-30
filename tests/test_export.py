@@ -79,7 +79,7 @@ def test_flow_matching_pipeline(tmp_path):
 
     inputs = flow_inputs(7)
     for steps in ({}, {"steps": 11}):
-        module.inference_pipeline.nodes[1].sampler = partial(
+        module.get_inference_pipeline().nodes[1].sampler = partial(
             samplers.euler, **({"steps": 4} | steps)
         )
         with torch.no_grad():

@@ -12,9 +12,7 @@ from loguru import logger
 
 from lightningtools.binding import BoundCall, suggest
 from lightningtools.pipeline import (
-    INFERENCE,
     TOTAL,
-    VALIDATION,
     Loss,
     LossSet,
     MetricSet,
@@ -209,8 +207,6 @@ def make_plan(
     extra = [k for k, v in shortcut.items() if v is not None]
     reject(extra, f"{extra} belong to the nodes of `pipeline` when it is used.")
 
-    reserved = sorted({VALIDATION, INFERENCE} & set(optimizers))
-    reject(reserved, f"{reserved} cannot be names of optimizers.")
     optimizers = optimizers or {OPTIMIZER_NAME: single}
     plan = Plan(modules=modules, pipelines={}, losses={}, order=[])
     params = dict(modules)  # without modules of losses
@@ -233,7 +229,6 @@ def make_plan(
         plan.losses[name] = LossSet(make_losses(config.pop("loss"), modules, prefix))
         plan.optimizers[name] = OptimizerConfig(**config)
     first = plan.order[0]
-    plan.losses[VALIDATION] = LossSet(plan.losses[first].losses)
     plan.metrics = MetricSet(make_metrics(metrics, modules))
     names = {x.call.default_output for x in plan.losses[first].losses}
     clash = names & set(drop_null(metrics))

@@ -15,9 +15,6 @@ from lightningtools.runtime import call_sampler
 RESERVED_NAMES = {"step", "optimizer_idx"}
 
 TOTAL = "loss"  # name of the sum of all losses
-# used like the name of an optimizer, for the losses of validation and the inference pipeline
-VALIDATION = "val"
-INFERENCE = "inference"
 
 
 def check_batch(batch: Mapping[str, Any]) -> None:

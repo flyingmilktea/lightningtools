@@ -236,7 +236,7 @@ def export_pipeline(
     # start_step no longer matters after training
     used = [
         node
-        for node in module.inference_pipeline.nodes
+        for node in module.get_inference_pipeline().nodes
         if node.cond and not node.train_only
     ]
     if unknown := set(fallback) - {node.name for node in used}:

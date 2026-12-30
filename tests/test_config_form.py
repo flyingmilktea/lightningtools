@@ -530,7 +530,7 @@ def test_loss_scale_and_inputs():
         loss={"mse": {"fn": mean_square, "inputs": {"y": "x"}, "scale": 3}}
     )
 
-    assert module.losses["val"](x=torch.full((2,), 2.0)) == {"mse": 12}
+    assert module.losses["main"](x=torch.full((2,), 2.0)) == {"mse": 12}
 
 
 def test_loss_module_is_registered():
@@ -841,3 +841,29 @@ def test_resuming_needs_a_checkpoint(load_config):
 def test_former_name_of_resume(load_config):
     with pytest.raises(ValueError, match="now called `resume`"):
         check_names(load_config("classifier", "+load_optimizer=true"))
+
+
+def test_optimizers_can_have_any_name(fit):
+    def node(name):
+        return {"module": name, "inputs": {"input": "x"}, "output": "y"}
+
+    names = ["val", "inference"]
+    module = BaseLightningModule(
+        {name: torch.nn.Linear(4, 1) for name in names},
+        inference=[node("val")],
+        optimizers={
+            name: {
+                "params": [name],
+                "pipeline": [node(name)],
+                "loss": {"l": {"fn": torch.square, "inputs": {"input": "y"}}},
+                "optimizer": partial(torch.optim.SGD, lr=0.01),
+            }
+            for name in names
+        },
+    )
+
+    trainer = fit(module, val=True)
+
+    assert {"train_val/l", "train_inference/l", "valid/l"} <= set(
+        trainer.callback_metrics
+    )

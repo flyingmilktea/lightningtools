@@ -18,9 +18,7 @@ from lightningtools.config import (
 )
 from lightningtools.flops import CountFlops
 from lightningtools.pipeline import (
-    INFERENCE,
     TOTAL,
-    VALIDATION,
     OverwriteWarnings,
     Pipeline,
     check_batch,
@@ -108,8 +106,8 @@ class BaseLightningModule(L.LightningModule):
         self.optimizer_configs = plan.optimizers
         self.losses = plan.losses
         self.metrics = plan.metrics
-        self.pipelines: dict[str, Pipeline | None] = dict(plan.pipelines)
-        self.pipelines[INFERENCE] = plan.inference
+        self.pipelines = plan.pipelines
+        self.inference_pipeline = plan.inference
         self.warnings = OverwriteWarnings()
         # names of metrics that ReduceLROnPlateau follows, for those stepped here
         self.scheduler_monitors: dict[ReduceLROnPlateau, str] = {}
@@ -150,38 +148,36 @@ class BaseLightningModule(L.LightningModule):
     def pipeline_modules(self):
         return {k: getattr(self, k) for k in self.module_names}
 
-    @property
-    def inference_pipeline(self) -> Pipeline:
-        pipeline = self.pipelines[INFERENCE]
-        if pipeline is None:
+    def get_inference_pipeline(self) -> Pipeline:
+        """It is None with several optimizers, if the config does not have one."""
+        if self.inference_pipeline is None:
             raise ValueError(
                 "set `inference` in the config, a list of nodes like `pipeline`. Each "
                 "optimizer has its own pipeline, so it is not clear which one to use."
             )
-        return pipeline
+        return self.inference_pipeline
 
     def forward(self, batch: Mapping[str, Any]) -> dict[str, Any]:
         check_batch(batch)
-        return self.inference_pipeline(**batch, step=self.global_step)
+        return self.get_inference_pipeline()(**batch, step=self.global_step)
 
     def compute_loss(
         self,
-        pipeline_name: str,
-        loss_name: str,
+        name: str,
         batch: dict[str, Any],
         optimizer_idx: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]] | None:
-        """Output of a pipeline, its losses by name with their total as loss, and what to
-        log. None if there is nothing to train on.
+        """For the optimizer with this name: output of its pipeline, its losses by name
+        with their total as loss, and what to log. None if there is nothing to train on.
         """
         check_batch(batch)
-        pipeline: Any = self.pipelines[pipeline_name]
+        pipeline: Any = self.pipelines[name]
         model_output = pipeline(
             **batch, optimizer_idx=optimizer_idx, step=self.global_step
         )
         values = batch | model_output
         context = {"step": self.global_step, "skipped": pipeline.skipped}
-        loss_dict = self.losses[loss_name](**values, **context)
+        loss_dict = self.losses[name](**values, **context)
         if len(loss_dict) == 0:
             return None
         total = sum(map(torch.mean, loss_dict.values()))
@@ -190,7 +186,7 @@ class BaseLightningModule(L.LightningModule):
             self.warnings.check("the total", [TOTAL], loss_dict, hint)
         loss_dict[TOTAL] = total
         logs = dict(loss_dict)
-        if self.metrics is not None and pipeline_name == self.optimizer_order[0]:
+        if self.metrics is not None and name == self.optimizer_order[0]:
             with torch.no_grad():
                 logs |= self.metrics(**values, **context)
         return model_output, loss_dict, {k: mean(v) for k, v in logs.items()}
@@ -230,7 +226,7 @@ class BaseLightningModule(L.LightningModule):
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
         optimizer_name = self.optimizer_order[int(optimizer_idx)]
-        result = self.compute_loss(optimizer_name, optimizer_name, batch, optimizer_idx)
+        result = self.compute_loss(optimizer_name, batch, optimizer_idx)
         if result is None:
             return None
         model_output, loss_dict, logs = result
@@ -373,7 +369,7 @@ class BaseLightningModule(L.LightningModule):
             self.lr_scheduler_step(config.scheduler, None)
 
     def validation_step(self, batch, batch_idx):
-        result = self.compute_loss(self.optimizer_order[0], VALIDATION, batch)
+        result = self.compute_loss(self.optimizer_order[0], batch)
         if result is None:
             return None
         model_output, loss_dict, logs = result

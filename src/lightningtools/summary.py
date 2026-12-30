@@ -11,7 +11,7 @@ from rich.text import Text
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools.binding import BoundCall
-from lightningtools.pipeline import INFERENCE, Loss, Node
+from lightningtools.pipeline import Loss, Node
 from lightningtools.stages import describe_stage
 
 Rows = list[tuple[str, list[str]]]
@@ -129,7 +129,7 @@ def describe_run(module: Any, trainer: Any) -> Rows:
     rows += describe_optimizers(module, trainer)
     clipping = module.gradient_clip_val
     rows.append(("clipping", [f"gradient norm {clipping:g}"] if clipping else []))
-    inference = module.pipelines[INFERENCE]
+    inference = module.inference_pipeline
     if inference is None:
         rows.append(("export", ["not possible until `inference` is set"]))
     elif not hasattr(inference, "nodes"):
