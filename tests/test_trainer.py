@@ -193,3 +193,14 @@ def test_gradients_are_clipped_when_the_hook_is_overridden(fit):
     moved = [(a - b.detach()).flatten() for a, b in zip(before, module.parameters())]
     assert torch.cat(moved).norm() == pytest.approx(0.5, rel=1e-3)
     assert norms[0] > 0.5  # the hook sees them before clipping
+
+
+def test_hook_set_on_the_object_is_kept(fit):
+    calls = []
+    module: Any = ToyModule()
+    module.gradient_clip_val = 0.5
+    module.on_before_optimizer_step = calls.append
+
+    trainer = fit(module, limit_train_batches=4)
+
+    assert len(calls) == trainer.global_step == 4

@@ -259,6 +259,7 @@ class BaseLightningModule(L.LightningModule):
             opt.step()
             return
         hook = self.on_before_optimizer_step
+        own_hook = vars(self).get("on_before_optimizer_step")  # not of the class
 
         def hook_and_clip(optimizer):
             hook(optimizer)
@@ -275,6 +276,8 @@ class BaseLightningModule(L.LightningModule):
             opt.step()
         finally:
             del self.on_before_optimizer_step
+            if own_hook is not None:
+                self.on_before_optimizer_step = own_hook
 
     def get_optimizer(self, optimizer_idx: int) -> Any:
         optimizers = self.optimizers()
