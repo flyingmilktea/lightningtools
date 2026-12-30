@@ -466,3 +466,10 @@ class OwnSampler:
 def test_sampler_that_is_an_object_is_explained():
     with pytest.raises(ValueError, match="OwnSampler is an object, but only functions"):
         describe_sampler(OwnSampler())
+
+
+def test_example_without_validation_data():
+    cfg = OmegaConf.create({"data": {"train": {"_target_": "conftest.ToyDataset"}}})
+
+    with pytest.raises(ValueError, match="no validation data. Set `export.example`"):
+        get_example(cfg, OmegaConf.create())

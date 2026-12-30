@@ -290,7 +290,13 @@ def get_example(cfg: DictConfig, export_cfg: DictConfig) -> Values:
         # torch functions do not accept the list type of omegaconf
         return instantiate(export_cfg.example, _convert_="all")
     datamodule: Any = build_data(cfg)
-    batch = next(iter(datamodule.val_dataloader()))
+    loader = datamodule.val_dataloader()
+    batch = None if loader is None else next(iter(loader), None)
+    if batch is None:
+        raise ValueError(
+            "export needs inputs to trace the model with, but there is no validation data. "
+            "Set `export.example` to a value for each input, or `val` in `data`."
+        )
     return {
         k: v[:2].cpu() if isinstance(v, torch.Tensor) else v for k, v in batch.items()
     }
