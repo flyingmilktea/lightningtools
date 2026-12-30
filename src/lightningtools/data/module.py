@@ -163,7 +163,8 @@ def make_loader(
         loader = StreamingLoader(dataset, **options)
         loader.epoch = epoch
         return loader
-    options.setdefault("shuffle", train)
+    if options.get("sampler") is None and options.get("batch_sampler") is None:
+        options.setdefault("shuffle", train)
     if not skip_errors:
         return DataLoader(dataset, **options)
     options["collate_fn"] = SkippingCollate(options["collate_fn"])
@@ -173,8 +174,8 @@ def make_loader(
 class DataModule(L.LightningDataModule):
     """
     train and val are Hugging Face datasets (also streaming), PyTorch datasets, ray
-    datasets or a finished DataLoader. Training data is shuffled, except for ray where it
-    needs local_shuffle_buffer_size.
+    datasets or a finished DataLoader. Training data is shuffled, unless there is a sampler
+    or batch_sampler. For ray, set local_shuffle_buffer_size.
 
     names is for datasets that return tuples, with a name for each value. transform is
     applied to each batch, after names.

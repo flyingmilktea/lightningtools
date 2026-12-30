@@ -24,7 +24,8 @@ def first_sample_of(loader: Any) -> Any:
         return None
     sample = loader.dataset[0]
     # without a batch size, the dataset returns batches
-    batch = loader.collate_fn(sample if loader.batch_size is None else [sample])
+    is_batch = loader.batch_sampler is None
+    batch = loader.collate_fn(sample if is_batch else [sample])
     if isinstance(loader.collate_fn, SkippingCollate):
         batch, _ = batch  # None if the sample failed to load
     return batch

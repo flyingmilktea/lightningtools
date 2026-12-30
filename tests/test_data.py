@@ -12,6 +12,7 @@ from torch.utils.data import default_collate, default_convert
 from lightningtools.callbacks import SwitchDataLoaderScheduler
 from lightningtools.cli import check_config
 from lightningtools.data import DataModule, make_loader
+from lightningtools.flops import first_sample_of
 
 
 class FakeRayDataset:
@@ -389,3 +390,19 @@ def test_names_that_do_not_fit(dataset, names, error):
 
     with pytest.raises(ValueError, match=error):
         next(iter(data.val_dataloader()))
+
+
+@pytest.mark.parametrize("kind", ["sampler", "batch_sampler"])
+def test_own_sampler_decides_the_order(kind):
+    order: Any = [3, 1, 2, 0]
+    if kind == "batch_sampler":
+        order = torch.utils.data.BatchSampler(order, 2, drop_last=False)
+        options = {kind: order}
+    else:
+        options = {kind: order, "batch_size": 2}
+    data = DataModule(ToyDataset(), train_dataloader=options)
+
+    loader: Any = data.train_dataloader()
+    batches = [(batch["x"][:, 0] * 40).round().tolist() for batch in loader]
+    assert batches == [[3, 1], [2, 0]]
+    assert first_sample_of(loader)["x"].shape == (1, 4)
