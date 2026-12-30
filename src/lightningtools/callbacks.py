@@ -237,7 +237,8 @@ class OutlierDetector(Callback):
         for loss_name, outliers in self.outlier_logs.items():
             if not outliers:
                 continue
-            fpath = self.dirpath / f"{loss_name}_outliers{suffix}.tsv"
+            name = loss_name.replace("/", "_")
+            fpath = self.dirpath / f"{name}_outliers{suffix}.tsv"
             with open(fpath, "w", encoding="utf8", newline="") as output_file:
                 rows = sorted(
                     outliers.values(),

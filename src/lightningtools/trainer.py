@@ -208,8 +208,8 @@ class BaseLightningModule(L.LightningModule):
             return None
         return {
             "loss_dict": {
-                f"{name}/{k}": v
-                for name, result in results.items()
+                k: v
+                for result in results.values()
                 for k, v in result["loss_dict"].items()
             },
             "model_output": {
@@ -219,6 +219,12 @@ class BaseLightningModule(L.LightningModule):
             },
             TOTAL: sum(result[TOTAL] for result in results.values()),
         }
+
+    def name_losses(self, optimizer_name: str, losses: dict[str, Any]):
+        """For callbacks. Several optimizers can have losses with the same name."""
+        if len(set(self.optimizer_order)) == 1:
+            return losses
+        return {f"{optimizer_name}/{k}": v for k, v in losses.items()}
 
     def optimizer_step_on(
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
@@ -249,7 +255,7 @@ class BaseLightningModule(L.LightningModule):
             {f"train_{optimizer_name}/{k}": v for k, v in logs.items()}
         )
         return {
-            "loss_dict": detach_any(loss_dict),
+            "loss_dict": self.name_losses(optimizer_name, detach_any(loss_dict)),
             "model_output": detach_any(model_output),
             TOTAL: total_loss.detach(),
         }
@@ -375,7 +381,7 @@ class BaseLightningModule(L.LightningModule):
         if hasattr(self, "log_eval") and batch_idx == 0:
             self.run_log_eval(batch, model_output)
         return {
-            "loss_dict": loss_dict,
+            "loss_dict": self.name_losses(self.optimizer_order[0], loss_dict),
             "model_output": model_output,
             TOTAL: loss_dict[TOTAL],
         }

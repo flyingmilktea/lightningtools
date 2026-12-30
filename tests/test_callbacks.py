@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 import torch
 from conftest import ToyModule
 
@@ -53,3 +54,22 @@ def test_outlier_detector_writes_one_file_per_process(tmp_path):
         "l_outliers_rank0.tsv",
         "l_outliers_rank1.tsv",
     }
+
+
+@pytest.mark.parametrize("same_batch", [False, True])
+def test_outliers_of_several_optimizers(fit, tmp_path, same_batch):
+    module: Any = ToyModule(("g", "d"))
+    module.same_batch = same_batch
+    # two losses with the same name
+    for name in ("g", "d"):
+        module.losses[name] = lambda y=f"y_{name}", **values: {"adv": values[y] ** 2}
+    module.losses["val"] = module.losses["g"]
+    detector: Any = OutlierDetector(tmp_path, "key", start_log=0, sd_threshold=-100)
+    samples = [{"x": torch.rand(4), "key": str(i)} for i in range(8)]
+    loader = torch.utils.data.DataLoader(samples, batch_size=2)  # ty: ignore
+
+    fit(module, val=True, loader=loader, callbacks=[detector])
+
+    assert set(detector.loss_mean_logs) == {"g/adv", "d/adv"}
+    files = {file.name for file in tmp_path.glob("*.tsv")}
+    assert files == {"g_adv_outliers.tsv", "d_adv_outliers.tsv"}
