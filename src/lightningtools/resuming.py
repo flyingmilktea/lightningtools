@@ -85,8 +85,8 @@ def describe(checkpoint: Path) -> str:
     saved = time.strftime("%Y-%m-%d %H:%M", time.localtime(checkpoint.stat().st_mtime))
     try:
         with ignore_pickled_optimizers(checkpoint):
-            # reads no weights
-            state = torch.load(checkpoint, map_location="cpu", mmap=True)
+            # reads no weights. torch 2.2 only takes a string with mmap
+            state = torch.load(str(checkpoint), map_location="cpu", mmap=True)
         return f"a checkpoint of step {state['global_step']}, saved {saved}"
     except Exception as error:  # noqa: BLE001, resuming will raise it if it matters
         return f"{checkpoint.name}, saved {saved}, which cannot be read ({error})"
