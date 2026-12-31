@@ -1,0 +1,16 @@
+# Two modules in a row, trained together as an autoencoder.
+model:
+  encoder: {_target_: models.Net}
+  decoder: {_target_: models.Net}
+# each node can use the batch and the outputs of the nodes before it
+pipeline:
+  - {module: encoder, inputs: {x: image}, output: latent}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+loss:
+  mse: {fn: torch.nn.functional.mse_loss, inputs: {input: reconstruction, target: image}}
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}

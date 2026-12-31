@@ -1,0 +1,15 @@
+# the only one with stages in `defaults`, which is optional
+defaults: [_self_, {stage: null}]
+model: {_target_: models.Net}
+inputs: {x: image}
+output: logits
+loss:
+  ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
+metrics:
+  accuracy: models.accuracy
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05, betas: [0.9, 0.99]}
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 1, accelerator: cpu, log_every_n_steps: 1}

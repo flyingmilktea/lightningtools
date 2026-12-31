@@ -1,0 +1,49 @@
+name: tests
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.14"]
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v3
+      - name: Install the latest version of uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - name: Install dependencies
+        run: uv sync --locked --group examples
+      - name: Run tests
+        run: uv run --no-sync pytest
+  oldest-versions:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        torch: ["2.2.0", "2.6.0"]  # the oldest for training, and for export
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v3
+      - name: Install the latest version of uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.10"
+      - name: Install the lowest versions in pyproject.toml
+        run: |
+          uv pip install --resolution lowest-direct --torch-backend cpu \
+            -e ".[train,ray]" --group dev --group examples \
+            torch==${{ matrix.torch }} lightning==2.4.0 wandb==0.17.0 # uv picks newer ones, to fit the packages that they need
+      - name: Run tests
+        run: uv run --no-sync pytest
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+  push:
+    branches:
+      - main
+      - dev
+permissions: read-all

@@ -1,0 +1,17 @@
+# A classifier whose learning rate warms up and then decays.
+model: {_target_: models.Net}
+inputs: {x: image}
+output: logits
+loss:
+  ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
+metrics:
+  accuracy: models.accuracy
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
+scheduler: {_target_: lightningtools.lr_schedulers.NoamLR, warmup_steps: 10}
+# warmup_steps are training steps, so update after each of them and not after each epoch
+scheduler_interval: step
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}
