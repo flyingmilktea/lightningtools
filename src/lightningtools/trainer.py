@@ -254,15 +254,15 @@ class BaseLightningModule(L.LightningModule):
     def optimizer_step_on(
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
-        result = self.backward_on(batch, optimizer_idx)
+        result = self.backward_on(batch, batch_idx, optimizer_idx)
         # also when this batch had nothing to train on, the ones before it could
         turn = self.count_turns(batch_idx, optimizer_idx)
         if (turn + 1) % self.accumulate_grad_batches == 0:
-            self.step_accumulated(optimizer_idx, turn)
+            self.step_accumulated(batch_idx, optimizer_idx, turn)
         return result
 
     def backward_on(
-        self, batch: dict[str, Any], optimizer_idx: int
+        self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
         optimizer_name = self.optimizer_order[int(optimizer_idx)]
         result = self.compute_loss(optimizer_name, batch, optimizer_idx)
@@ -282,7 +282,7 @@ class BaseLightningModule(L.LightningModule):
                     )
                 self.manual_backward(total_loss)
             else:
-                self.accumulate(opt, optimizer_name, total_loss)
+                self.accumulate(opt, optimizer_name, total_loss, batch_idx)
 
         reporter.report_dict(
             {f"train_{optimizer_name}/{k}": v for k, v in logs.items()}
@@ -293,28 +293,33 @@ class BaseLightningModule(L.LightningModule):
             TOTAL: total_loss.detach(),
         }
 
-    def accumulate(self, opt: Any, name: str, total_loss: torch.Tensor) -> None:
+    def accumulate(
+        self, opt: Any, name: str, total_loss: torch.Tensor, batch_idx: int
+    ) -> None:
         """Add gradients of this loss to those since the last step of the optimizer."""
-        opt.zero_grad()
         params = parameters_of(opt)
         if name in self.accumulated:
-            for param, grad in zip(params, self.accumulated[name]):
-                param.grad = grad
+            opt.zero_grad()
+            set_gradients(params, self.accumulated[name])
+        else:
+            trainer: Any = self.trainer
+            for callback in trainer.callbacks:
+                callback.on_before_zero_grad(trainer, self, opt.optimizer)
+            self.on_before_zero_grad(opt.optimizer)
+            self.optimizer_zero_grad(self.current_epoch, batch_idx, opt.optimizer)
         self.manual_backward(total_loss / self.accumulate_grad_batches)
         self.accumulated[name] = [param.grad for param in params]
         opt.zero_grad()
 
-    def step_accumulated(self, optimizer_idx: int, turn: int) -> None:
+    def step_accumulated(self, batch_idx: int, optimizer_idx: int, turn: int) -> None:
         """turn is how often the optimizer was used before in this epoch."""
         grads = self.accumulated.pop(self.optimizer_order[optimizer_idx], None)
         if grads is None:
             return
         opt = self.get_optimizer(optimizer_idx)
-        for param, grad in zip(parameters_of(opt), grads):
-            param.grad = grad
-        self.clipped_step(opt)
-        # free the memory until the next backward
-        opt.zero_grad()
+        if self.clipped_step(opt, grads, batch_idx):
+            # free the memory until the next backward
+            opt.zero_grad()
         self.step_lr_schedulers(
             "step", turn // self.accumulate_grad_batches, opt.optimizer
         )
@@ -328,32 +333,41 @@ class BaseLightningModule(L.LightningModule):
                 if self.same_batch:
                     rounds, rest = batch_idx + 1, 0
                 turns = rounds * order.count(name) + order[:rest].count(name)
-                self.step_accumulated(idx, turns - 1)
+                self.step_accumulated(batch_idx, idx, turns - 1)
 
-    def clipped_step(self, opt: Any) -> None:
-        if not self.gradient_clip_val:
-            opt.step()
-            return
+    def clipped_step(
+        self, opt: Any, grads: list[torch.Tensor | None], batch_idx: int
+    ) -> bool:
+        """Whether there was a step. Subclasses can skip it in their optimizer_step."""
         hook = self.on_before_optimizer_step
         own_hook = vars(self).get("on_before_optimizer_step")  # not of the class
+        done = {"closure": False, "step": False}
+
+        def closure():
+            set_gradients(parameters_of(opt), grads)
+            done["closure"] = True
 
         def hook_and_clip(optimizer):
             hook(optimizer)
-            self.clip_gradients(
-                optimizer,
-                gradient_clip_val=self.gradient_clip_val,
-                gradient_clip_algorithm="norm",
-            )
+            self.configure_gradient_clipping(optimizer, self.gradient_clip_val, "norm")
+            done["step"] = True
 
-        # not before opt.step(), where gradients are still scaled up with 16-mixed. Not in a
+        # not before the step, where gradients are still scaled up with 16-mixed. Not in a
         # method either, since subclasses that override the hook would turn off clipping
         self.on_before_optimizer_step: Any = hook_and_clip
         try:
-            opt.step()
+            self.optimizer_step(self.current_epoch, batch_idx, opt, closure)
         finally:
             del self.on_before_optimizer_step
             if own_hook is not None:
                 self.on_before_optimizer_step = own_hook
+        if not done["closure"]:
+            raise RuntimeError(
+                f"optimizer_step of {type(self).__name__} did not use its "
+                "optimizer_closure, which has the gradients. Pass it on with "
+                "optimizer.step(closure=optimizer_closure), or call it to skip the step."
+            )
+        return done["step"]
 
     def get_optimizer(self, optimizer_idx: int) -> Any:
         optimizers = self.optimizers()
@@ -528,6 +542,13 @@ def call_factory(factory: Callable[..., Any], argument: Any) -> Any:
 
 def parameters_of(opt: Any) -> list[torch.nn.Parameter]:
     return [p for group in opt.param_groups for p in group["params"]]
+
+
+def set_gradients(
+    params: list[torch.nn.Parameter], grads: list[torch.Tensor | None]
+) -> None:
+    for param, grad in zip(params, grads):
+        param.grad = grad
 
 
 def first_sample(batch: Any) -> Any:

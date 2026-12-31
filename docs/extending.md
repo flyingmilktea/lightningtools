@@ -19,6 +19,38 @@ class MyModule(BaseLightningModule):
         reporter.report("target", tag="audio", wav=batch["wav"][0])
 ```
 
+### Changing the training step
+
+The [hooks of Lightning](https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#hooks)
+around the backward and the optimizer step work here too, although optimization is manual. That
+includes those that Lightning only calls with automatic optimization:
+
+| Override | To change |
+| --- | --- |
+| `backward` | The backward, such as to scale the loss |
+| `optimizer_zero_grad` | When gradients are cleared |
+| `configure_gradient_clipping` | How gradients are clipped. Also called without `gradient_clip_val` |
+| `optimizer_step` | Whether and how weights are updated |
+| `lr_scheduler_step` | When the learning rate changes |
+
+For example, to skip updates with gradients that are not finite:
+
+```python
+class MyModule(BaseLightningModule):
+    def optimizer_step(self, epoch, batch_idx, optimizer, optimizer_closure=None):
+        optimizer_closure()  # sets the gradients
+        params = [p for group in optimizer.param_groups for p in group["params"]]
+        if all(p.grad.isfinite().all() for p in params if p.grad is not None):
+            optimizer.step()
+```
+
+With several optimizers, they are called for each one. Unlike in Lightning, the forward and backward
+have already run when `optimizer_step` is called, and the closure only sets the gradients. Callbacks
+can use `on_before_zero_grad`, `on_before_backward`, `on_after_backward` and
+`on_before_optimizer_step`.
+
+### Settings in one place
+
 Instead of the top level, the settings of the module can also all be in `lightning_module`. That is
 useful if they refer to config groups of your project:
 
