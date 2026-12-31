@@ -9,6 +9,7 @@ import inspect
 import logging
 import os
 import re
+import secrets
 import sys
 import warnings
 from pathlib import Path
@@ -23,7 +24,7 @@ from lightning.pytorch.callbacks import Checkpoint, ModelCheckpoint
 from lightning.pytorch.loggers import CSVLogger
 from lightning.pytorch.utilities.exceptions import MisconfigurationException
 from loguru import logger
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 from lightningtools import ReporterCallback
 from lightningtools._notes import add_note
@@ -62,6 +63,13 @@ TOP_LEVEL_KEYS = MODULE_KEYS | {
 def register_resolvers():
     if not OmegaConf.has_resolver("get_method"):
         OmegaConf.register_new_resolver("get_method", hydra.utils.get_method)
+    if not OmegaConf.has_resolver("run_name"):
+        OmegaConf.register_new_resolver("run_name", run_name)
+
+
+def run_name():
+    """${run_name:} in the config is the name of the output folder."""
+    return Path(HydraConfig.get().runtime.output_dir).name
 
 
 def adapt_override(argument):
@@ -236,6 +244,29 @@ def keep_metrics(folder):
         metrics.rename(path)
 
 
+def continue_wandb_run(config, folder):
+    """Let runs in the same output folder log to the same run of wandb, by keeping its id
+    there. Only if there is a single WandbLogger, without settings that pick a run.
+    """
+    loggers = config.get("logger")
+    found = [
+        item
+        for item in (loggers if OmegaConf.is_list(loggers) else [loggers])
+        if OmegaConf.is_dict(item)
+        and str(item.get("_target_")).endswith(".WandbLogger")
+    ]
+    if len(found) != 1:
+        return
+    with open_dict(found[0]):
+        found[0].setdefault("save_dir", str(folder))
+        if {"id", "version", "experiment"} & set(found[0]):
+            return
+        path = folder / "wandb_id"
+        if not path.exists():
+            path.write_text(secrets.token_hex(4))
+        found[0].id = path.read_text().strip()
+
+
 def build_trainer(cfg):
     """Without a _target_, results go to the output folder of hydra by default.
 
@@ -249,6 +280,7 @@ def build_trainer(cfg):
         manual: Any = {k: v for k, v in MANUAL_KEYS.items() if k in config}
         return instantiate(config, _convert_="partial", **manual)
     path = HydraConfig.get().runtime.output_dir
+    continue_wandb_run(config, Path(path))
     options = instantiate(config, _convert_="all")
     for key in MANUAL_KEYS:
         options.pop(key, None)

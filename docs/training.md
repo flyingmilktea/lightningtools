@@ -56,6 +56,16 @@ cluster, where it stops instead of waiting for an answer. It does not ask with `
 
 `metrics.csv` starts again after resuming, the one before it is kept as `metrics-v1.csv`.
 
+To log to Weights & Biases instead:
+
+```yaml
+trainer:
+  logger: {_target_: lightning.pytorch.loggers.WandbLogger, project: my-project, name: "${run_name:}"}
+```
+
+`${run_name:}` is the name of the output folder, so `baseline-v1` for a new run next to `baseline`.
+The folder also keeps the id of the run in wandb, which continues the same one after resuming.
+
 ## Where checkpoints are saved
 
 Set the folder of the whole run, with its checkpoint, metrics and config:
