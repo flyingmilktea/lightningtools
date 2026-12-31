@@ -129,6 +129,8 @@ def describe_run(module: Any, trainer: Any) -> Rows:
     rows += describe_optimizers(module, trainer)
     clipping = module.gradient_clip_val
     rows.append(("clipping", [f"gradient norm {clipping:g}"] if clipping else []))
+    if (batches := module.accumulate_grad_batches) > 1:
+        rows.append(("accumulation", [f"{batches} batches for each step"]))
     inference = module.inference_pipeline
     if inference is None:
         rows.append(("export", ["not possible until `inference` is set"]))

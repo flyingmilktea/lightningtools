@@ -29,7 +29,7 @@ from lightningtools import ReporterCallback
 from lightningtools._notes import add_note
 from lightningtools.data import DataModule
 from lightningtools.loading import (
-    CLIPPING_KEYS,
+    MANUAL_KEYS,
     MODULE_KEYS,
     build_module,
     ignore_pickled_optimizers,
@@ -222,18 +222,18 @@ def build_data(cfg):
 def build_trainer(cfg):
     """Without a _target_, results go to the output folder of hydra by default.
 
-    Gradients are clipped by the module instead, see split_module_config.
+    Gradients are clipped and accumulated by the module instead, see split_module_config.
     """
     config = cfg.get("trainer") or OmegaConf.create()
     if config.get("gradient_clip_algorithm") not in (None, "norm"):
         raise ValueError("gradient_clip_algorithm of the trainer can only be `norm`.")
     if "_target_" in config:
         # Trainer mutates its callbacks list, which hydra>=1.4 passes read-only
-        clipping: Any = {key: None for key in CLIPPING_KEYS if key in config}
-        return instantiate(config, _convert_="partial", **clipping)
+        manual: Any = {k: v for k, v in MANUAL_KEYS.items() if k in config}
+        return instantiate(config, _convert_="partial", **manual)
     path = HydraConfig.get().runtime.output_dir
     options = instantiate(config, _convert_="all")
-    for key in CLIPPING_KEYS:
+    for key in MANUAL_KEYS:
         options.pop(key, None)
     callbacks = list(options.pop("callbacks", None) or [])
     if options.get("enable_checkpointing", True) and not any(

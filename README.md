@@ -85,6 +85,7 @@ The random seed is 42, unless you set `seed`.
 | `loss = a + 0.1 * b` | An entry in `loss` for each, with `scale: 0.1` |
 | `optimizer.step()`, `loss.backward()` | `optimizer` |
 | `clip_grad_norm_(parameters, 1.0)` | `gradient_clip_val: 1.0` in `trainer` |
+| `(loss / 4).backward()`, and a step every 4 batches | `accumulate_grad_batches: 4` in `trainer` |
 | `scheduler.step()` after each batch | `scheduler` and `scheduler_interval: step` |
 | `scheduler.step()` after each epoch | `scheduler` and `scheduler_interval: epoch` |
 | Accuracy in the validation loop | `metrics` |

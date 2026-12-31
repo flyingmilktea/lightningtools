@@ -45,6 +45,7 @@ class BaseLightningModule(L.LightningModule):
         scheduler_monitor: str | None = None,
         optimizers: Mapping[str, Any] | None = None,
         gradient_clip_val: float | None = None,
+        accumulate_grad_batches: int = 1,
         same_batch: bool = False,
         raise_eval_errors: bool = False,
         print_results: bool = False,
@@ -68,6 +69,10 @@ class BaseLightningModule(L.LightningModule):
         every batch with same_batch. Validation uses the first one.
 
         gradient_clip_val limits the norm of gradients, for each optimizer.
+
+        accumulate_grad_batches is the number of batches to average gradients over before
+        each step of an optimizer, counted for each optimizer. The last step of an epoch
+        can have fewer.
 
         raise_eval_errors stops training when inference or log_eval fails in validation,
         instead of only logging the error.
@@ -96,6 +101,15 @@ class BaseLightningModule(L.LightningModule):
 
         self.automatic_optimization = False
         self.gradient_clip_val = gradient_clip_val
+        if not isinstance(accumulate_grad_batches, int) or accumulate_grad_batches < 1:
+            raise ValueError(
+                "accumulate_grad_batches is a number of batches from 1, not "
+                f"`{accumulate_grad_batches}`."
+            )
+        self.accumulate_grad_batches = accumulate_grad_batches
+        # gradients by name of optimizer, between two steps. Not left in the parameters,
+        # where the losses of other optimizers would add to them
+        self.accumulated: dict[str, list[torch.Tensor | None]] = {}
         self.same_batch = same_batch
         self.raise_eval_errors = raise_eval_errors
         self.print_results = print_results
@@ -138,6 +152,17 @@ class BaseLightningModule(L.LightningModule):
         return {name: dict(options.get(name) or {}) for name in names}
 
     def on_fit_start(self):
+        self.accumulated = {}
+        if (
+            self.accumulate_grad_batches > 1
+            and len(set(self.optimizer_order)) > 1
+            and self.trainer.precision == "16-mixed"
+        ):
+            raise ValueError(
+                "accumulate_grad_batches does not work with 16-mixed and several "
+                "optimizers, since a step of one changes the loss scale of the others. "
+                "Use bf16-mixed."
+            )
         # not earlier, since compiled modules can neither be exported nor copied
         for name, options in self.compile_options.items():
             # in place, which keeps the names of weights
@@ -190,6 +215,12 @@ class BaseLightningModule(L.LightningModule):
         return model_output, loss_dict, {k: mean(v) for k, v in logs.items()}
 
     def training_step(self, batch, batch_idx):
+        result = self.train_on(batch, batch_idx)
+        if self.accumulated and self.trainer.is_last_batch:
+            self.step_remaining(batch_idx)
+        return result
+
+    def train_on(self, batch, batch_idx):
         order = self.optimizer_order
         if not self.same_batch:
             return self.optimizer_step_on(batch, batch_idx, batch_idx % len(order))
@@ -223,6 +254,16 @@ class BaseLightningModule(L.LightningModule):
     def optimizer_step_on(
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
+        result = self.backward_on(batch, optimizer_idx)
+        # also when this batch had nothing to train on, the ones before it could
+        turn = self.count_turns(batch_idx, optimizer_idx)
+        if (turn + 1) % self.accumulate_grad_batches == 0:
+            self.step_accumulated(optimizer_idx, turn)
+        return result
+
+    def backward_on(
+        self, batch: dict[str, Any], optimizer_idx: int
+    ) -> dict[str, Any] | None:
         optimizer_name = self.optimizer_order[int(optimizer_idx)]
         result = self.compute_loss(optimizer_name, batch, optimizer_idx)
         if result is None:
@@ -234,16 +275,14 @@ class BaseLightningModule(L.LightningModule):
             opt = self.get_optimizer(optimizer_idx)
             if opt is None:
                 # configure_optimizers returned None, to update weights in backward hooks
+                if self.accumulate_grad_batches > 1:
+                    raise ValueError(
+                        "accumulate_grad_batches needs an optimizer, but "
+                        "configure_optimizers returned None."
+                    )
                 self.manual_backward(total_loss)
             else:
-                opt.zero_grad()
-                self.manual_backward(total_loss)
-                self.clipped_step(opt)
-                # free the memory until the next backward
-                opt.zero_grad()
-                self.step_lr_schedulers(
-                    "step", self.count_turns(batch_idx, optimizer_idx), opt.optimizer
-                )
+                self.accumulate(opt, optimizer_name, total_loss)
 
         reporter.report_dict(
             {f"train_{optimizer_name}/{k}": v for k, v in logs.items()}
@@ -253,6 +292,43 @@ class BaseLightningModule(L.LightningModule):
             "model_output": detach_any(model_output),
             TOTAL: total_loss.detach(),
         }
+
+    def accumulate(self, opt: Any, name: str, total_loss: torch.Tensor) -> None:
+        """Add gradients of this loss to those since the last step of the optimizer."""
+        opt.zero_grad()
+        params = parameters_of(opt)
+        if name in self.accumulated:
+            for param, grad in zip(params, self.accumulated[name]):
+                param.grad = grad
+        self.manual_backward(total_loss / self.accumulate_grad_batches)
+        self.accumulated[name] = [param.grad for param in params]
+        opt.zero_grad()
+
+    def step_accumulated(self, optimizer_idx: int, turn: int) -> None:
+        """turn is how often the optimizer was used before in this epoch."""
+        grads = self.accumulated.pop(self.optimizer_order[optimizer_idx], None)
+        if grads is None:
+            return
+        opt = self.get_optimizer(optimizer_idx)
+        for param, grad in zip(parameters_of(opt), grads):
+            param.grad = grad
+        self.clipped_step(opt)
+        # free the memory until the next backward
+        opt.zero_grad()
+        self.step_lr_schedulers(
+            "step", turn // self.accumulate_grad_batches, opt.optimizer
+        )
+
+    def step_remaining(self, batch_idx: int) -> None:
+        """At the end of an epoch, with gradients of fewer batches than usual."""
+        order = self.optimizer_order
+        for idx, name in enumerate(order):
+            if name in self.accumulated:
+                rounds, rest = divmod(batch_idx + 1, len(order))
+                if self.same_batch:
+                    rounds, rest = batch_idx + 1, 0
+                turns = rounds * order.count(name) + order[:rest].count(name)
+                self.step_accumulated(idx, turns - 1)
 
     def clipped_step(self, opt: Any) -> None:
         if not self.gradient_clip_val:
@@ -448,6 +524,10 @@ def call_factory(factory: Callable[..., Any], argument: Any) -> Any:
                 "use {_target_: my_project.function, _partial_: true}.",
             )
         raise
+
+
+def parameters_of(opt: Any) -> list[torch.nn.Parameter]:
+    return [p for group in opt.param_groups for p in group["params"]]
 
 
 def first_sample(batch: Any) -> Any:

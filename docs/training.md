@@ -55,6 +55,22 @@ trainer:
       save_on_exception: true     # also on errors and Ctrl-C
 ```
 
+## Accumulating gradients
+
+To train with a larger batch than fits in memory, average the gradients of several batches before
+each step of the optimizer:
+
+```yaml
+trainer: {accumulate_grad_batches: 4}
+```
+
+An epoch ends with a step, even if fewer batches are left. The gradient is then still divided by 4,
+same as in Lightning. With several optimizers, each one counts its own turns.
+
+`max_steps`, schedulers with `scheduler_interval: step` and `every_n_train_steps` of
+`ModelCheckpoint` count steps of the optimizer. `val_check_interval`, `log_every_n_steps` and the
+step in the logs count batches. Gradients since the last step are not saved in checkpoints.
+
 ## Averaged weights
 
 An exponential moving average of the weights often gives better samples from generative models.
