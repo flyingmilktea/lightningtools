@@ -33,6 +33,29 @@ loaded and training starts again at epoch 0.
 
 If you set your own `ModelCheckpoint` in the callbacks, add `save_on_exception: true` to it.
 
+### Naming runs
+
+Give runs a name by using it for the output folder:
+
+```yaml
+name: baseline
+hydra: {run: {dir: "runs/${name}"}}
+```
+
+When the folder already has a checkpoint, such as after running the same command again, it asks
+what to do:
+
+```
+runs/baseline already has a checkpoint of step 5000, saved 2026-12-31 10:15. Resume it? [y/n]
+```
+
+`y` continues from the newest checkpoint in the folder. `n` starts a new run in `runs/baseline-v1`,
+so the one that is already there does not change. To skip the question, set `resume=true` or
+`resume=false` on the command line. One of them is needed without a terminal, such as in a job of a
+cluster, where it stops instead of waiting for an answer. It does not ask with `--multirun`.
+
+`metrics.csv` starts again after resuming, the one before it is kept as `metrics-v1.csv`.
+
 ## Where checkpoints are saved
 
 Set the folder of the whole run, with its checkpoint, metrics and config:
@@ -41,8 +64,8 @@ Set the folder of the whole run, with its checkpoint, metrics and config:
 lightning_trainer hydra.run.dir=runs/exp1   # saves runs/exp1/last.ckpt
 ```
 
-A checkpoint that is already there is kept, and the new one is called `last-v1.ckpt`. The last
-line of the output has the path. To choose where and which checkpoints are saved, replace the
+If there already is a checkpoint in it, it [asks whether to resume](#naming-runs). The last line of
+the output has the path. To choose where and which checkpoints are saved, replace the
 default one:
 
 ```yaml

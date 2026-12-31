@@ -43,6 +43,10 @@ CHECKPOINT_OPTIONS: dict[str, Any] = (
     if "save_on_exception" in inspect.signature(ModelCheckpoint).parameters
     else {}
 )
+# hydra runs this before it writes to the output folder
+ASK_TO_RESUME = (
+    "+hydra.callbacks.ask_to_resume={_target_: lightningtools.resuming.AskToResume}"
+)
 TOP_LEVEL_KEYS = MODULE_KEYS | {
     "data",
     "trainer",
@@ -100,8 +104,10 @@ def quiet_libraries():
     logging.getLogger("huggingface_hub").propagate = False
 
 
-def hydra_entry_point(run):
-    """Run with the config in ./configs, able to import python files in this folder."""
+def hydra_entry_point(run, overrides=()):
+    """Run with the config in ./configs, able to import python files in this folder.
+    overrides are added to those on the command line.
+    """
 
     @functools.wraps(run)
     def quiet_run(cfg):
@@ -113,7 +119,7 @@ def hydra_entry_point(run):
     @functools.wraps(run)
     def entry_point():
         register_resolvers()
-        sys.argv[1:] = adapt_overrides(sys.argv[1:])
+        sys.argv[1:] = [*adapt_overrides(sys.argv[1:]), *overrides]
         # same as python -m, which installed scripts do not do
         if str(Path.cwd()) not in sys.path and "" not in sys.path:
             sys.path.insert(0, str(Path.cwd()))
@@ -182,7 +188,9 @@ def check_config(cfg):
     if cfg.get("data") is None:
         missing.append("`data`, with `train` and optionally `val`")
     if cfg.get("resume", False) and cfg.get("last_ckpt") is None:
-        missing.append("`last_ckpt`, the checkpoint to `resume` from")
+        missing.append(
+            "`last_ckpt`, the checkpoint to `resume` from, and the output folder has none"
+        )
     if missing:
         raise ValueError(f"the config has no {', and no '.join(missing)}.")
 
@@ -219,6 +227,15 @@ def build_data(cfg):
     return DataModule(**options)
 
 
+def keep_metrics(folder):
+    """CSVLogger deletes the metrics from before resuming in the same folder."""
+    if (metrics := folder / "metrics.csv").exists():
+        number = 1
+        while (path := folder / f"metrics-v{number}.csv").exists():
+            number += 1
+        metrics.rename(path)
+
+
 def build_trainer(cfg):
     """Without a _target_, results go to the output folder of hydra by default.
 
@@ -240,12 +257,13 @@ def build_trainer(cfg):
         isinstance(callback, Checkpoint) for callback in callbacks
     ):
         callbacks.append(ModelCheckpoint(path, "last", **CHECKPOINT_OPTIONS))
-    options.setdefault("logger", CSVLogger(path, name=None, version=""))
+    if "logger" not in options:
+        keep_metrics(Path(path))
+        options["logger"] = CSVLogger(path, name=None, version="")
     return L.Trainer(**({"default_root_dir": path} | options), callbacks=callbacks)
 
 
-@hydra_entry_point
-def main(cfg: DictConfig):
+def train(cfg: DictConfig):
     os.chdir(hydra.utils.get_original_cwd())
     check_config(cfg)
     L.seed_everything(cfg.get("seed", 42), workers=True)
@@ -276,6 +294,9 @@ def main(cfg: DictConfig):
         trainer.fit(lightning_module, dm)
     if path := getattr(trainer.checkpoint_callback, "best_model_path", None):
         logger.info(f"checkpoint: {path}")
+
+
+main = hydra_entry_point(train, [ASK_TO_RESUME])
 
 
 if __name__ == "__main__":

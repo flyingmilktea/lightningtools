@@ -97,6 +97,7 @@ The random seed is 42, unless you set `seed`.
 lightning_trainer trainer.max_epochs=5 optimizer.lr=0.01                 # change any setting
 lightning_trainer last_ckpt=path/to/last.ckpt resume=true \
     trainer.max_epochs=10                                                # resume, up to epoch 10 in total
+lightning_trainer hydra.run.dir=runs/baseline                            # name a run, asks to resume it next time
 lightning_trainer stage=finetune last_ckpt=path/to/last.ckpt             # fine-tune in a stage
 lightning_export last_ckpt=path/to/last.ckpt export.dir=deploy           # export
 ```
