@@ -15,13 +15,39 @@ data:
   names: [image, label]
 ```
 
-`train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, ray
-datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
+`train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, lists of
+dictionaries, ray datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
 to 255, which needs `pillow`. `transform` is a function applied to each batch. All other
 options go to the loader, such as `batch_size` and `num_workers`.
+
+## Preparing samples
+
+`nodes` is a list of functions to run on each sample, such as loading a file and trimming it.
+They run in the order written, in the workers:
+
+```yaml
+data:
+  train: {_target_: my_project.list_files, split: train}   # returns [{"path": ..., "text": ...}, ...]
+  nodes:
+    - {fn: my_project.load_audio}                     # def load_audio(path): return {"audio": ...}
+    - {fn: my_project.add_noise, train_only: true}    # def add_noise(audio): return {"audio": ...}
+    - {fn: my_project.spectrum}                       # returns {"mel": ..., "energy": ...}
+  keep: [mel, text]
+  collate_fn: my_project.pad                          # for samples of different lengths
+```
+
+The options are the same as for nodes of a [pipeline](config.md#pipelines): `fn`, `inputs`,
+`output` and `train_only`. Each function can use the values of the sample and of all nodes before
+it. `keep` has the names that go into the batch, which is everything without it.
+
+This needs a dataset with an index, so not streaming or ray datasets or a finished `DataLoader`.
+See [data_nodes.yaml](../examples/recipes/configs/data_nodes.yaml) for a complete example.
+
+## Samples that fail to load
 
 A sample that fails to load is skipped with a warning, so the batch gets smaller. If a whole
 batch fails, the one next to it is used twice. Training stops when more than 100 samples fail,
 counted separately for training and validation. Change the limit with `skip_errors`, or set it
 to 0 to stop at the first error. This does not work for streaming and ray datasets or a finished
-`DataLoader`, where any error stops the run. Errors in `collate_fn` and `transform` always do.
+`DataLoader`, where any error stops the run. Errors in `collate_fn` and `transform` always do, and so
+do mistakes in the config such as a missing input.

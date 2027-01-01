@@ -48,6 +48,7 @@ CASES = {
     "classifier": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
     "scheduler": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
     "target_network": ({"main/mse", "main/similar"}, "reconstruction", (3, 4)),
+    "data_nodes": ({"main/ce"}, "logits", (3, 4)),
     "chain": ({"main/mse"}, "reconstruction", (3, 4)),
     "flow_matching": ({"main/mse"}, "sample", (3, 4)),
     "language_model": ({"main/ce"}, "sample", (3, 11)),
@@ -71,8 +72,8 @@ def test_use_case_trains_and_exports(fit, load_config, tmp_path, name):
     ]
     assert changed == list(module.state_dict())
 
-    data = build_data(load_config(name)).val_dataset
-    batch = torch.utils.data.default_collate([data[i] for i in range(3)])
+    cfg = load_config(name, "data.batch_size=3")
+    batch = next(iter(build_data(cfg).val_dataloader()))
     batch = {
         "prompt" if k == "tokens" and name == "language_model" else k: v
         for k, v in batch.items()

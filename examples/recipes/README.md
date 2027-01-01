@@ -8,6 +8,7 @@ so they show how to write the config, not how to get good results. For real data
 | --- | --- |
 | [chain.yaml](configs/chain.yaml) | Several modules in a row |
 | [target_network.yaml](configs/target_network.yaml) | A model with several methods, in [target_network.py](target_network.py) |
+| [data_nodes.yaml](configs/data_nodes.yaml) | Loading data in several steps, in [tones.py](tones.py) |
 | [scheduler.yaml](configs/scheduler.yaml) | Learning rate with warmup |
 | [flow_matching.yaml](configs/flow_matching.yaml) | Training on noisy data, generating in many steps |
 | [language_model.yaml](configs/language_model.yaml) | Generating token by token |

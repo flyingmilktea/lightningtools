@@ -21,6 +21,10 @@ class MissingInputError(KeyError):
         return self.args[0]  # KeyError would show it quoted
 
 
+class WrongResultError(TypeError):
+    """A function returned something that does not fit its settings."""
+
+
 def suggest(name: str, names: Iterable[str]) -> str | None:
     """The one of names that is probably meant."""
     return next(iter(difflib.get_close_matches(name, map(str, names), 1)), None)
@@ -126,7 +130,7 @@ class BoundCall:
             )
         if self.output is not None:
             if isinstance(result, Mapping) and self.output in result:
-                raise ValueError(
+                raise WrongResultError(
                     f"{self.name} already returns a dict with `{self.output}` in it, "
                     "remove `output`."
                 )
@@ -135,4 +139,4 @@ class BoundCall:
             return dict(result)
         if self.default_output is not None:
             return {self.default_output: result}
-        raise TypeError(f"{self.name} does not return a dict, name its result.")
+        raise WrongResultError(f"{self.name} does not return a dict, name its result.")

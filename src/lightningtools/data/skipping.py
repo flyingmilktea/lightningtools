@@ -7,6 +7,8 @@ from typing import Any, NamedTuple
 from loguru import logger
 from torch.utils.data import DataLoader, Dataset
 
+from lightningtools.data.nodes import CONFIG_ERRORS
+
 
 class Failure(NamedTuple):
     """Takes the place of a sample that failed to load."""
@@ -34,8 +36,11 @@ class SkippingDataset(Dataset):
     def __getitem__(self, index: Any) -> Any:
         try:
             return self.dataset[index]
+        except CONFIG_ERRORS:
+            raise
         except Exception as error:  # noqa: BLE001
-            message = f"{type(error).__name__}: {error}"
+            notes = getattr(error, "__notes__", [])
+            message = ", ".join([f"{type(error).__name__}: {error}", *notes])
             return Failure(str(index), message, traceback.format_exc())
 
     def __getitems__(self, indices: list[Any]) -> list[Any]:

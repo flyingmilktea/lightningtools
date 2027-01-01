@@ -1,0 +1,20 @@
+# Data that is loaded and prepared in several steps, see tones.py.
+data:
+  train: {_target_: tones.list_tones, count: 64}
+  val: {_target_: tones.list_tones, count: 16}
+  # run in this order on each sample. Arguments are matched by name
+  nodes:
+    - {fn: tones.load_wave}
+    # _partial_ sets some of the arguments
+    - {fn: {_target_: tones.add_noise, _partial_: true, level: 0.1}, train_only: true}
+    - {fn: tones.spectrum}
+  # what goes into the batch, without wave, pitch and energy
+  keep: [bands, label]
+  batch_size: 8
+model: {_target_: models.Net}
+inputs: {x: bands}
+output: logits
+loss:
+  ce: {fn: torch.nn.functional.cross_entropy, inputs: {input: logits, target: label}}
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}
