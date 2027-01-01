@@ -167,3 +167,27 @@ def test_fallback_builds_it_again(tmp_path, kind):
         with torch.no_grad():
             expected = module({"x": x})["y"]
         torch.testing.assert_close(pipeline(x=x)["y"], expected)
+
+
+def build_noisy():
+    layer = torch.nn.Linear(3, 3)
+    return {
+        "modules": {"layer": layer},
+        "methods": {"sample": lambda x: {"y": layer(x) + torch.randn_like(x)}},
+    }
+
+
+@needs_export
+def test_fallback_of_a_model_with_noise(tmp_path):
+    # building it again draws random weights, which must not change the noise it is checked with
+    nodes = [{"module": "net", "fn": "sample"}]
+    module = make_module(
+        {"net": build_noisy()}, pipeline=nodes, loss={"a": lambda y: y}
+    )
+    export_pipeline(
+        module,
+        {"x": torch.ones(2, 3)},
+        tmp_path / "deploy",
+        fallback=["net.sample"],
+        configs={"net": {"_target_": "test_constructors.build_noisy"}},
+    )

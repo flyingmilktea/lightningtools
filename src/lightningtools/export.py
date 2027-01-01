@@ -264,8 +264,9 @@ def export_pipeline(
             "nodes": exported,
         }
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
+        pipeline = load(tmp)  # can draw random weights, so before setting the seed
         torch.manual_seed(0)
-        assert_same_outputs(outputs, load(tmp)(**example))
+        assert_same_outputs(outputs, pipeline(**example))
         shutil.copytree(tmp, path, dirs_exist_ok=True)
     logger.info(f"exported {[node['name'] for node in exported]} to {path}")
 
