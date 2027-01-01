@@ -449,19 +449,10 @@ def test_subclass_with_config_at_the_top_level(load_config):
     assert module.optimizer_order == ["main"]
 
 
-def scale(module, x, factor=2):
-    return module(x) * factor
-
-
-def test_function_that_takes_the_module():
-    """For modules of other libraries. Weights keep their names."""
-    module = make_module(
-        pipeline=[{"module": "a", "fn": "test_config_form.scale", "output": "z"}]
-    )
-    x = torch.ones(1, 4)
-
-    assert torch.equal(module({"x": x})["z"], module.a(x) * 2)
-    assert "a.weight" in module.state_dict()
+@pytest.mark.parametrize("fn", ["my_project.scale", torch.relu])
+def test_function_next_to_a_module_is_rejected(fn):
+    with pytest.raises(ValueError, match="fn of a has to be the name of a method"):
+        make_module(pipeline=[{"module": "a", "fn": fn, "output": "z"}])
 
 
 class HookOptimizerModule(BaseLightningModule):

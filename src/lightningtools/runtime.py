@@ -138,10 +138,7 @@ def load_weights(
         return BoundCall(node["name"], module["methods"][node["fn"]], **node["wiring"])
     module.load_state_dict(weights)
     module.eval().to(device)
-    if "." in node["fn"]:
-        fn = partial(load_object(node["fn"]), module)
-    else:
-        fn = module if node["fn"] == "forward" else getattr(module, node["fn"])
+    fn = module if node["fn"] == "forward" else getattr(module, node["fn"])
     return BoundCall(node["name"], fn, **node["wiring"])
 
 

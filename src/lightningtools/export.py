@@ -4,7 +4,6 @@ import json
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -156,9 +155,7 @@ def find_entry(fn: Any, model: Model) -> tuple[str | None, str | None]:
             if candidate is fn:
                 return name, method
     method = "forward"
-    if isinstance(fn, partial) and isinstance(fn.args[0], torch.nn.Module):
-        fn, method = fn.args[0], import_path(fn.func, "fn")
-    elif hasattr(fn, "__self__"):
+    if hasattr(fn, "__self__"):
         fn, method = fn.__self__, fn.__name__
     for name in set(model.members) - set(model.methods):
         if model.modules[name] is fn:

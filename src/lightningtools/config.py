@@ -1,6 +1,5 @@
 """Turns the config of a module into pipelines, losses and optimizers."""
 
-import functools
 import inspect
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields
@@ -149,10 +148,7 @@ def find_method(model: Model, name: str, fn: str) -> Callable[..., Any]:
 
 
 def make_node(item: Mapping[str, Any], model: Model) -> Node:
-    """A node calls a method of an entry in model, forward by default, or the function fn.
-    With a module, fn can also be the path of a function that takes it as first argument.
-    That is for modules of other libraries, which cannot get new methods.
-    """
+    """A node calls a method of an entry in model, forward by default, or the function fn."""
     item = drop_null(item)
     name = item.get("module") or item.get("fn")
     check_options(item, NODE_OPTIONS, f"pipeline node {name}")
@@ -168,10 +164,12 @@ def make_node(item: Mapping[str, Any], model: Model) -> Node:
         raise ValueError(
             f"{module} in a pipeline is not one of {sorted(model.members)}."
         )
-    if callable(fn) or "." in (fn or ""):
-        target = functools.partial(as_function(fn), model.modules[module])
-        return Node(BoundCall(module, target, **names), **item)
     fn = fn or "forward"
+    reject(
+        not isinstance(fn, str) or "." in fn,
+        f"fn of {module} has to be the name of a method, not {fn}. To use a function of "
+        "your own, make it a method of a model, see docs/config.md.",
+    )
     name = module if fn == "forward" else f"{module}.{fn}"
     return Node(BoundCall(name, find_method(model, module, fn), **names), **item)
 

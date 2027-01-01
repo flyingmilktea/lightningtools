@@ -88,8 +88,10 @@ class ToyModule(BaseLightningModule):
         lr=0.01,
         configure_schedulers=None,
     ):
-        def make_method(name):
-            def method(layer, x):
+        def build(name):
+            layer = torch.nn.Linear(4, 1)
+
+            def forward(x):
                 reporter.report(f"direct_{name}", 1, tag="media")
                 reporter.delayed_report(f"delayed_{name}", tag="media", value=1)
                 y = layer(x)
@@ -97,19 +99,18 @@ class ToyModule(BaseLightningModule):
                     y = activation(y)
                 return {f"y_{name}": y.detach() if name in detach else y}
 
-            return method
+            return {"modules": {name: layer}, "methods": {"forward": forward}}
 
         def make_loss(name):
             return lambda **kwargs: kwargs[f"y_{name}"] ** 2
 
-        nodes = {name: {"module": name, "fn": make_method(name)} for name in names}
         super().__init__(
-            {name: torch.nn.Linear(4, 1) for name in names},
-            inference=[nodes[names[0]]],
+            {name: build(name) for name in names},
+            inference=[{"module": names[0]}],
             optimizers={
                 name: {
                     "params": [name],
-                    "pipeline": [nodes[name]],
+                    "pipeline": [{"module": name}],
                     "loss": {f"l_{name}": make_loss(name)},
                 }
                 for name in names

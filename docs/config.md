@@ -64,6 +64,18 @@ pipeline:
   [target_network.py](../examples/recipes/target_network.py).
 - Only modules are moved to the GPU. Move other tensors in the method, with `table.to(x.device)`.
 
+The same works for a model of another library, which keeps the names of its weights:
+
+```python
+def build(path):
+    llm = AutoModelForCausalLM.from_pretrained(path)
+
+    def predict(tokens):
+        return {"logits": llm(input_ids=tokens).logits}
+
+    return {"modules": {"llm": llm}, "methods": {"predict": predict}}
+```
+
 `fn` can also be a method of an ordinary module, such as `encode` of a codec from a library.
 
 ## Pipelines
@@ -120,16 +132,6 @@ every batch.
 
 Validation only runs the pipeline and losses of the first optimizer, so put the one that matters
 most first. `metrics` are also only computed for that one, in training too.
-
-To use a module of another library in your own way, set `fn` to the path of a function. It
-gets the module as its first argument, and the weights keep their names:
-
-```yaml
-model:
-  llm: {_target_: transformers.LlamaForCausalLM.from_pretrained, _args_: [my/model]}
-pipeline:
-  - {module: llm, fn: my_project.steps.forward}   # def forward(llm, tokens): ...
-```
 
 ## Stages
 
