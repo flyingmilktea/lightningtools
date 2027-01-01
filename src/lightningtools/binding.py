@@ -3,6 +3,7 @@
 import difflib
 import inspect
 from collections.abc import Callable, Iterable, Mapping
+from functools import partial
 from typing import Any
 
 import torch
@@ -29,7 +30,8 @@ class BoundCall:
     """Calls fn with values picked from the batch and previous outputs, returns a dict.
 
     inputs maps argument names of fn to names of values. Other arguments are matched by
-    name, optional ones only without inputs. output names the result, default_output only
+    name, optional ones only without inputs, and not those already set in a partial.
+    output names the result, default_output only
     does so if the result is not a dict yet.
     """
 
@@ -53,6 +55,8 @@ class BoundCall:
         self.inputs = dict(inputs or {})
         self.required = set(self.inputs)
         self.takes_everything = False
+        # a partial of a partial is merged into one
+        self.preset = set(fn.keywords) if isinstance(fn, partial) else set()
         try:
             # signature of a module itself is always (*args, **kwargs)
             parameters = inspect.signature(
@@ -83,6 +87,8 @@ class BoundCall:
         for p in parameters:
             if p.kind in (p.VAR_KEYWORD, p.VAR_POSITIONAL) or p.name in self.inputs:
                 continue
+            if p.name in self.preset:
+                continue
             is_required = p.default is p.empty
             if is_required and p.kind is not p.POSITIONAL_ONLY:
                 self.required.add(p.name)
@@ -90,12 +96,14 @@ class BoundCall:
                 self.inputs[p.name] = p.name
 
     def reads(self, name: str) -> bool:
-        return self.takes_everything or name in self.inputs.values()
+        if self.takes_everything:
+            return name not in self.preset
+        return name in self.inputs.values()
 
     def select(self, values: dict[str, Any]) -> dict[str, Any]:
         """The part of values that is used."""
         if self.takes_everything:
-            return values
+            return {k: v for k, v in values.items() if k not in self.preset}
         return {v: values[v] for v in self.inputs.values() if v in values}
 
     def __call__(self, /, **values: Any) -> dict[str, Any]:
@@ -112,7 +120,7 @@ class BoundCall:
                 bool(matches),
             )
         if self.takes_everything:
-            result = self.fn(**values)
+            result = self.fn(**self.select(values))
         else:
             result = self.fn(
                 **{k: values[v] for k, v in self.inputs.items() if v in values}
