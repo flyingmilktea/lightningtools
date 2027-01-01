@@ -131,10 +131,13 @@ def load_weights(
         return BoundCall(node["name"], load_object(node["target"]), **node["wiring"])
     module = build(node["config"])
     weights = torch.load(Path(path) / node["file"], "cpu", weights_only=True)
+    if isinstance(module, dict):  # from a constructor
+        for name, part in module["modules"].items():
+            part.load_state_dict(weights[name])
+            part.eval().to(device)
+        return BoundCall(node["name"], module["methods"][node["fn"]], **node["wiring"])
     module.load_state_dict(weights)
-    module.eval()
-    if device is not None:
-        module.to(device)
+    module.eval().to(device)
     if "." in node["fn"]:
         fn = partial(load_object(node["fn"]), module)
     else:

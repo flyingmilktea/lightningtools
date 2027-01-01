@@ -55,7 +55,8 @@ export:
   # dimensions that can change size, defaults to only the first one
   dynamic:
     tokens: [0, 1]
-  # nodes that torch.export cannot handle. Saves weights, and needs the model code to run
+  # nodes that torch.export cannot handle, such as decoder or encoder.encode for a method.
+  # Saves weights, and needs the model code to run
   fallback: [decoder]
 ```
 

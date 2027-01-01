@@ -31,8 +31,7 @@ class BoundCall:
 
     inputs maps argument names of fn to names of values. Other arguments are matched by
     name, optional ones only without inputs, and not those already set in a partial.
-    output names the result, default_output only
-    does so if the result is not a dict yet.
+    output names the result, default_output only does so if the result is not a dict yet.
     """
 
     def __init__(

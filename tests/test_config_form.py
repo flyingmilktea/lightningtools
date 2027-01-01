@@ -47,6 +47,7 @@ def train(fit, cfg, **kwargs):
 CASES = {
     "classifier": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
     "scheduler": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
+    "target_network": ({"main/mse", "main/similar"}, "reconstruction", (3, 4)),
     "chain": ({"main/mse"}, "reconstruction", (3, 4)),
     "flow_matching": ({"main/mse"}, "sample", (3, 4)),
     "language_model": ({"main/ce"}, "sample", (3, 11)),
@@ -325,7 +326,7 @@ def make_module(**overrides) -> Any:
         ({"output": "y"}, "belong to the nodes of `pipeline`"),
         ({"pipeline": [{"module": "c"}]}, r"c in a pipeline is not one of"),
         ({"pipeline": [{"output": "y"}]}, "needs `module` or `fn`"),
-        ({"model": {"a": 1}}, r"check \['a'\]"),
+        ({"model": {"a": 1}}, r"\['a'\] in `model` have to be modules"),
         ({"model": {"trainer": torch.nn.Identity()}}, "a in a pipeline"),
         ({"metrics": {"l": lambda z: z.mean()}}, "both a loss and a metric"),
         ({"metrics": {"loss": lambda z: z.mean()}}, "rename that metric"),

@@ -25,6 +25,47 @@ scheduler:
 scheduler_interval: step
 ```
 
+## Models
+
+If a model only needs `forward`, set `_target_` to its class. If it needs anything more, write a
+function that returns `modules` and `methods`:
+
+```python
+# my_project/speaker_encoder/resnet_vae.py
+def build(num_dim=512):
+    projector, resnet = nn.Conv1d(512, num_dim, 1), ResNet(num_dim)
+
+    def encode(linspec):
+        return {"speaker": resnet(projector(linspec))}
+
+    return {
+        "modules": {"projector": projector, "resnet": resnet},
+        "methods": {"encode": encode},
+    }
+```
+
+```yaml
+model:
+  speaker_encoder: {_target_: my_project.speaker_encoder.resnet_vae.build}
+  decoder: {_target_: my_project.Decoder}
+pipeline:
+  - {module: speaker_encoder, fn: encode}   # fn is the name of a method
+  - {module: decoder, inputs: {x: speaker}, output: audio}
+```
+
+- Methods can share any number of modules, settings and state. With `_target_`, you replace the
+  whole model by another one that has the same methods.
+- The name in `model`, here `speaker_encoder`, stands for all its modules in `params` and
+  `compile`.
+- Weights have the names in `modules`, such as `resnet.weight`, without that of the model. Two
+  models cannot use the same one.
+- Any function works, `build` is only a habit to have one file for each model.
+- For a copy that is not trained, return it in `modules` after `requires_grad_(False)`, see
+  [target_network.py](../examples/recipes/target_network.py).
+- Only modules are moved to the GPU. Move other tensors in the method, with `table.to(x.device)`.
+
+`fn` can also be a method of an ordinary module, such as `encode` of a codec from a library.
+
 ## Pipelines
 
 A pipeline is a list of nodes, which run in order. Each node calls a module or a function, and
@@ -39,8 +80,8 @@ pipeline:
 
 | Option of a node | |
 | --- | --- |
-| `module` | Name of a module in `model` |
-| `fn` | Path of a function to call. With `module`, name of its method instead of `forward` |
+| `module` | Name in `model` |
+| `fn` | Path of a function to call. With `module`, name of its [method](#models) instead of `forward` |
 | `inputs` | `{argument: name of the value}`, for those with different names |
 | `output` | Name of the result. Leave it out if it returns a dictionary, whose keys are the names |
 | `train_only` | Skip it in validation, inference and export, such as augmentation. Return it under the name of its input, so that the next nodes also work without it |
@@ -70,7 +111,7 @@ inference:
 
 | Option of each entry in `optimizers` | |
 | --- | --- |
-| `params` | Names of the modules in `model` that it trains |
+| `params` | Names in `model` that it trains |
 | `optimizer`, `scheduler`, `pipeline`, `loss` | Same as at the top level with one optimizer |
 | `repeat` | Number of turns in a row, 1 by default |
 

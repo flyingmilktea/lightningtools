@@ -13,7 +13,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
 from lightningtools._notes import add_note
-from lightningtools.config import expand_shortcuts, make_plan
+from lightningtools.config import expand_shortcuts, get_members, make_plan
 from lightningtools.flops import CountFlops
 from lightningtools.pipeline import (
     TOTAL,
@@ -52,7 +52,8 @@ class BaseLightningModule(L.LightningModule):
         compile: bool | Iterable[str] | Mapping[str, Any] = False,
     ):
         """
-        model is a module, or a dict of modules by name.
+        model is a module, or a dict of modules by name. Instead of a module, it can be a
+        dict with modules and methods that use them.
 
         pipeline has the nodes of training in order, each with module (or fn for a plain
         function), inputs and output. A single module only needs inputs and output.
@@ -83,7 +84,7 @@ class BaseLightningModule(L.LightningModule):
         otherwise a list of names, or a dict from names to arguments of torch.compile.
         """
         super().__init__()
-        modules, optimizers, inference = expand_shortcuts(
+        entries, optimizers, inference = expand_shortcuts(
             model,
             single={
                 "pipeline": pipeline,
@@ -97,7 +98,7 @@ class BaseLightningModule(L.LightningModule):
             optimizers=optimizers,
             inference=inference,
         )
-        plan = make_plan(modules, optimizers, inference, metrics)
+        plan = make_plan(entries, optimizers, inference, metrics)
 
         self.automatic_optimization = False
         self.gradient_clip_val = gradient_clip_val
@@ -123,6 +124,8 @@ class BaseLightningModule(L.LightningModule):
         self.warnings = OverwriteWarnings()
         # names of metrics that ReduceLROnPlateau follows, for those stepped here
         self.scheduler_monitors: dict[ReduceLROnPlateau, str] = {}
+        self.model_entries = plan.model
+        self.model_members = get_members(plan)
         self.module_names = list(plan.modules)
         for name, module in plan.modules.items():
             if hasattr(BaseLightningModule, name) or name in vars(self):
@@ -141,15 +144,20 @@ class BaseLightningModule(L.LightningModule):
     def find_compiled(self, names: Any) -> dict[str, dict[str, Any]]:
         """Arguments of torch.compile for each module to compile."""
         if isinstance(names, bool) or names is None:
-            names = self.module_names if names else []
+            names = self.model_members if names else []
+            return {k: {} for name in names for k in self.model_members[name]}
         elif isinstance(names, str):
             names = [names]
-        if unknown := sorted(set(names) - set(self.module_names)):
+        if unknown := sorted(set(names) - set(self.model_members)):
             raise ValueError(
-                f"{unknown} in compile are not modules, pick from {self.module_names}."
+                f"{unknown} in compile are not in `model`, pick from {[*self.model_members]}."
             )
         options = names if isinstance(names, Mapping) else {}
-        return {name: dict(options.get(name) or {}) for name in names}
+        return {
+            k: dict(options.get(name) or {})
+            for name in names
+            for k in self.model_members[name]
+        }
 
     def on_fit_start(self):
         self.accumulated = {}
