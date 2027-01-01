@@ -164,5 +164,7 @@ Dictionaries are merged, lists are replaced, and `null` removes an entry. To go 
 optimizer to several, a stage therefore sets `optimizer`, `pipeline` and `loss` to `null` and
 adds `optimizers`, see [adversarial.yaml](../examples/recipes/configs/stage/adversarial.yaml).
 
+A stage can also switch a config group, with `defaults: [{override /model: large}, _self_]`.
+
 When a stage changes a `_target_`, for example to another optimizer, the arguments of the old
 one are dropped. Set the ones to keep again.

@@ -10,9 +10,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import hydra
 import pytest
 import torch
 from conftest import find_project, needs_export, needs_save_on_exception, project_env
+from hydra.core.hydra_config import HydraConfig
 from lightning.pytorch.callbacks import ModelCheckpoint
 from loguru import logger
 from omegaconf import OmegaConf
@@ -29,7 +31,7 @@ from lightningtools.cli import (
 from lightningtools.export import export_pipeline, load_module
 from lightningtools.loading import build_module, load_pretrained_module
 from lightningtools.runtime import load
-from lightningtools.stages import drop_arguments
+from lightningtools.stages import drop_arguments, drop_replaced_arguments
 from lightningtools.trainer import (
     BaseLightningModule,
     first_sample,
@@ -154,6 +156,68 @@ def test_stage_replaces_an_optimizer(tmp_path):
     assert "optimizer SGD, lr 0.01" in summary
     assert "clipping gradient norm 0.5" in summary
     assert "is now torch.optim.SGD, without ['betas'] of torch.optim.AdamW" in log
+
+
+@pytest.fixture
+def compose_stage(tmp_path):
+    """Composes a config with a stage like hydra does for a run, then drops arguments."""
+    files = {
+        "config": "defaults: [{model: small}, {callbacks: [a]}, _self_]\n"
+        "optimizer: {_target_: torch.optim.AdamW, lr: 1, betas: [0, 0]}",
+        "model/small": "net: {_target_: Small, size: 1}",
+        "model/large": "net: {_target_: Large, size: 2, depth: 2}",
+        "callbacks/a": "a: 1",
+        "callbacks/b": "b: 1",
+    }
+
+    def compose(stage, *overrides):
+        for name, text in (files | {"stage/s": stage}).items():
+            path = tmp_path / f"{name}.yaml"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        with hydra.initialize_config_dir(str(tmp_path), version_base="1.3"):
+            cfg = hydra.compose(
+                "config",
+                adapt_overrides(["stage=s", *overrides]),
+                return_hydra_config=True,
+            )
+            HydraConfig.instance().set_config(cfg)
+            drop_replaced_arguments(cfg)
+        return cfg
+
+    yield compose
+    HydraConfig.instance().cfg = None
+
+
+SWITCH_MODEL = """
+defaults: [{override /model: large}, _self_]
+optimizer: {_target_: torch.optim.SGD}
+"""
+
+
+@pytest.mark.parametrize("overrides", [(), ("model=large",)])
+def test_stage_switches_a_config_group(compose_stage, overrides):
+    cfg = compose_stage(SWITCH_MODEL, *overrides)
+
+    assert cfg.model.net == {"_target_": "Large", "size": 2, "depth": 2}
+    assert cfg.optimizer == {"_target_": "torch.optim.SGD"}
+
+
+def test_stage_changes_an_object_of_the_group_it_switches_to(compose_stage):
+    cfg = compose_stage(SWITCH_MODEL + "model: {net: {_target_: Other, size: 2}}")
+
+    assert cfg.model.net == {"_target_": "Other", "size": 2}
+
+
+def test_stage_switches_a_list_of_configs(compose_stage, messages):
+    cfg = compose_stage(
+        "defaults: [{override /callbacks: [b]}, _self_]\n"
+        "optimizer: {_target_: torch.optim.SGD}"
+    )
+
+    assert cfg.callbacks == {"b": 1}
+    assert "betas" in cfg.optimizer
+    assert "arguments of objects that stage s replaces are kept" in messages[0]
 
 
 BASE = {

@@ -5,6 +5,7 @@ from typing import Any
 
 import hydra
 from hydra.core.hydra_config import HydraConfig
+from hydra.errors import ConfigCompositionException
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf, open_dict
 
@@ -55,13 +56,48 @@ def drop_replaced_arguments(cfg: DictConfig) -> None:
     without_stage = [x for x in overrides if x.lstrip("+").split("=")[0] != STAGE]
     if key == "stage":
         without_stage.append("~stage")
-    base = hydra.compose(run.job.config_name, without_stage)
+    base = hydra.compose(run.job.config_name, without_stage, return_hydra_config=True)
+    groups = selected_groups(base.hydra.runtime.choices)
+    changed = {
+        group: choice
+        for group, choice in selected_groups(run.runtime.choices).items()
+        if group in groups and groups[group] != choice
+    }
+    without_stage += [f"{k}={v or 'null'}" for k, v in changed.items()]
+    own_settings = compose_alone(stage, groups)
+    if own_settings is None:
+        return
     drop_arguments(
         cfg,
-        to_dict(base),
-        to_dict(hydra.compose(overrides=[f"+{STAGE}={stage}"])),
+        to_dict(hydra.compose(run.job.config_name, without_stage)),
+        to_dict(own_settings),
         {x.lstrip("+~").split("=")[0] for x in overrides},
     )
+
+
+def selected_groups(choices: Mapping[str, Any]) -> dict[str, str | None]:
+    """The config chosen for each group, such as {"model": "large"}."""
+    return {
+        group: choice
+        for group, choice in choices.items()
+        if not group.startswith("hydra/") and group not in (STAGE, "stage")
+    }
+
+
+def compose_alone(stage: str, groups: Iterable[str]) -> DictConfig | None:
+    """Only what the stage sets itself, without the configs of groups it switches to."""
+    # `override /model: large` in a stage needs the group to exist. Removing it again
+    # leaves out what is in large.yaml
+    placeholders = [x for group in groups for x in (f"+{group}=_", f"~{group}")]
+    try:
+        return hydra.compose(overrides=[*placeholders, f"+{STAGE}={stage}"])
+    except ConfigCompositionException as error:
+        # hydra has no such way for groups with a list of configs
+        logger.warning(
+            f"arguments of objects that stage {stage} replaces are kept, because it "
+            f"could not be read separately: {error}"
+        )
+        return None
 
 
 def to_dict(config: DictConfig) -> Any:
