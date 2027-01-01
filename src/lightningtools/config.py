@@ -40,7 +40,8 @@ class OptimizerConfig:
 
 # settings that are allowed in each kind of entry in the config
 CALL_OPTIONS = {"fn", "inputs", "output"}
-LOSS_OPTIONS = CALL_OPTIONS | {"scale", "start_step"}
+LOSS_ONLY_OPTIONS = {"scale", "start_step", "train_only"}
+LOSS_OPTIONS = CALL_OPTIONS | LOSS_ONLY_OPTIONS
 NODE_OPTIONS = CALL_OPTIONS | {"module"} | set(inspect.signature(Node).parameters)
 NODE_OPTIONS -= {"call"}
 OPTIMIZER_OPTIONS = {x.name for x in fields(OptimizerConfig)}
@@ -197,14 +198,14 @@ def make_losses(
     modules: dict[str, torch.nn.Module],
     prefix: str = "loss",
 ) -> list[Loss]:
-    """Losses also take scale and start_step."""
+    """Losses also take scale, start_step and train_only."""
     losses = []
     for name, item in drop_null(config).items():
         options = {}
         if isinstance(item, Mapping):
             item = drop_null(item)
             check_options(item, LOSS_OPTIONS, f"{prefix} {name}")
-            options = {k: item.pop(k) for k in ("scale", "start_step") if k in item}
+            options = {k: item.pop(k) for k in LOSS_ONLY_OPTIONS if k in item}
         losses.append(Loss(make_named_call(name, item, modules, prefix), **options))
     return losses
 
@@ -214,7 +215,7 @@ def make_metrics(
 ) -> list[BoundCall]:
     metrics = []
     for name, item in drop_null(config).items():
-        extra = {"scale", "start_step"} & set(item if isinstance(item, Mapping) else ())
+        extra = LOSS_ONLY_OPTIONS & set(item if isinstance(item, Mapping) else ())
         reject(extra, f"{sorted(extra)} of metric {name} are only for losses.")
         metrics.append(make_named_call(name, item, modules, "metric"))
     return metrics
@@ -291,6 +292,10 @@ def make_plan(
         plan.losses[name] = LossSet(make_losses(config.pop("loss"), modules, prefix))
         plan.optimizers[name] = OptimizerConfig(**config)
     first = plan.order[0]
+    reject(
+        all(loss.train_only for loss in plan.losses[first].losses),
+        "every loss has `train_only: true`, but validation needs at least one.",
+    )
     plan.metrics = MetricSet(make_metrics(metrics, modules))
     names = {x.call.default_output for x in plan.losses[first].losses}
     clash = names & set(drop_null(metrics))

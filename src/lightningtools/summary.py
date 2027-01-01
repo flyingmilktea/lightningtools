@@ -60,9 +60,10 @@ def describe_loss(loss: Loss) -> str:
     text = describe_call(loss.call)
     if loss.scale != 1:
         text += f" × {loss.scale:g}"
+    notes = ["train only"] if loss.train_only else []
     if loss.start_step > 0:
-        text += f"  (from step {loss.start_step})"
-    return text
+        notes.append(f"from step {loss.start_step}")
+    return f"{text}  ({', '.join(notes)})" if notes else text
 
 
 def describe_parts(owner: Any, parts: str, describe: Callable[[Any], str]) -> list[str]:

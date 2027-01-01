@@ -103,8 +103,15 @@ pipeline:
 | `sampler` | Function that calls the module in a loop, see [Deployment](deployment.md) |
 | `overwrite` | Do not warn when it replaces a value that it does not take as input |
 
-`loss` can have several entries, which are added up. They also take `start_step`, and `scale` to
-multiply them with.
+`loss` can have several entries, which are added up. They also take `start_step`, `scale` to
+multiply them with, and `train_only` to leave them out of validation. Use that for adversarial
+losses, so that `valid/loss` can pick the best checkpoint:
+
+```yaml
+loss:
+  mel: my_project.mel_loss
+  adv: {fn: my_project.adversarial_loss, scale: 0.1, train_only: true}
+```
 
 `pipeline` runs in training and validation. `inference` is what gets exported, and is a list of
 nodes too. With one optimizer, you can leave it out to use `pipeline`.

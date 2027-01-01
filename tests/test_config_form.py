@@ -880,3 +880,23 @@ def test_reserved_names_are_rejected(name):
 def test_wrong_repeat_is_rejected(load_config, repeat):
     with pytest.raises(ValueError, match=f"repeat of optimizer d .*not `{repeat}`"):
         build_module(load_config("gan", f"+optimizers.d.repeat={repeat}"))
+
+
+def test_train_only_loss_is_left_out_of_validation(fit, load_config):
+    cfg = load_config("vocoder", "stage=adversarial")
+    _, trainer = train(fit, cfg, max_epochs=1)
+
+    metrics = trainer.callback_metrics
+    assert {"train_g/adv", "train_g/mel"} <= set(metrics)
+    assert "valid/adv" not in metrics
+    assert metrics["valid/loss"] == metrics["valid/mel"]
+
+
+def test_validation_needs_a_loss():
+    with pytest.raises(ValueError, match="every loss has `train_only: true`"):
+        make_simple_module(loss={"mse": {"fn": mean_square, "train_only": True}})
+
+
+def test_train_only_is_not_for_metrics():
+    with pytest.raises(ValueError, match="'train_only'.* of metric a are only for"):
+        make_simple_module(metrics={"a": {"fn": mean_square, "train_only": True}})

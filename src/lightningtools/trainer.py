@@ -208,7 +208,7 @@ class BaseLightningModule(L.LightningModule):
         )
         values = batch | model_output
         context = {"step": self.global_step, "skipped": pipeline.skipped}
-        loss_dict = self.losses[name](**values, **context)
+        loss_dict = self.losses[name](**values, **context, optimizer_idx=optimizer_idx)
         if len(loss_dict) == 0:
             return None
         total = sum(map(torch.mean, loss_dict.values()))
