@@ -8,7 +8,7 @@ from conftest import ToyModule
 from loguru import logger
 from omegaconf import OmegaConf
 
-from lightningtools.cli import check_names
+from lightningtools.cli import check_config
 from lightningtools.loading import (
     average_checkpoints,
     build_module,
@@ -16,7 +16,6 @@ from lightningtools.loading import (
     find_checkpoints,
     ignore_pickled_optimizers,
     load_pretrained_module,
-    split_module_config,
 )
 from lightningtools.lr_schedulers import NoamLR
 
@@ -195,7 +194,6 @@ def make_adam(lr):
     return functools.partial(torch.optim.Adam, lr=lr)
 
 
-@pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize(
     "optimizer",
     [
@@ -205,14 +203,13 @@ def make_adam(lr):
         "${shared}",
     ],
 )
-def test_optimizer_with_and_without_partial(optimizer, nested):
-    module = {
+def test_optimizer_with_and_without_partial(optimizer):
+    cfg = {
         "model": {"_target_": "torch.nn.Linear", "in_features": 4, "out_features": 4},
         "output": "y",
         "loss": {"l": {"fn": "torch.mean", "inputs": {"input": "y"}}},
         "optimizer": optimizer,
     }
-    cfg = {"lightning_module": module} if nested else module
     shared = {"_target_": "torch.optim.Adam", "lr": "${lr}"}
 
     built = build_module(OmegaConf.create(cfg | {"lr": 0.5, "shared": shared}))
@@ -232,55 +229,17 @@ def test_sampler_that_is_a_class_is_created():
     assert node["sampler"].scale == 2
 
 
-MODULE_IN_ONE_PLACE = """
-model: {name: a group of the project}
-lightning_module:
-  model: {_target_: torch.nn.Linear, in_features: 4, out_features: 1}
-  inputs: {input: x}
-  output: y
-  loss: {l: {fn: torch.abs, inputs: {input: y}}}
-"""
+def test_settings_in_lightning_module_are_rejected():
+    settings = {
+        "_target_": "conftest.ToyModule",
+        "names": ["g"],
+        "loss": {},
+        "model": {},
+    }
+    cfg = OmegaConf.create({"lightning_module": settings})
 
-
-def test_settings_of_the_module_in_two_places(messages):
-    cfg: Any = OmegaConf.create(MODULE_IN_ONE_PLACE)
-    module: Any = build_module(cfg)
-    assert module.model.in_features == 4
-
-    cfg.print_results = True
-    cfg.metrics = {"m": "torch.numel"}
-    build_module(cfg)
-    assert "['metrics', 'print_results'] at the top" in "".join(messages)
-
-
-def test_misspelled_setting_next_to_a_complete_module():
-    cfg: Any = OmegaConf.create(MODULE_IN_ONE_PLACE)
-    cfg.losses = {}  # close to `loss`, which would not be used here either
-    check_names(cfg)
-
-    cfg.traner = {}
-    with pytest.raises(ValueError, match="did you mean `trainer`"):
-        check_names(cfg)
-
-
-@pytest.mark.parametrize(
-    "path", ["${loss}", "${..loss}", "${ loss }", "${[loss]}", "${oc.select: loss}"]
-)
-def test_top_level_settings_can_be_referred_to(path, messages):
-    text = """
-    model: {_target_: torch.nn.Linear, in_features: 4, out_features: 1}
-    loss: {l: torch.sum}
-    other: {metrics: 1}
-    metrics: {}
-    lightning_module:
-        model: ${model}
-        inputs: {input: x}
-        output: input
-        loss: 'PATH'
-        unrelated: ${other.metrics}
-    """
-    cfg: Any = OmegaConf.create(text.replace("PATH", path))
-
-    assert "l" in split_module_config(cfg)[1]["loss"]
-    (message,) = messages
-    assert message.startswith("['metrics'] at the top level")
+    for check in (check_config, build_module):
+        with pytest.raises(
+            ValueError, match=r"\['loss', 'model'\] in `lightning_module`"
+        ):
+            check(cfg)

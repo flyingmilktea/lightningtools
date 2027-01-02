@@ -153,6 +153,22 @@ different number with several optimizers or
 
 The pipeline of an optimizer does not run in training until one of its losses reaches `start_step`.
 
+## Config groups
+
+To choose between models on the command line, such as `model=large`, put each one in a file in
+`configs/model`. If it also sets the pipeline, start the file with `# @package _global_`, so that
+everything in it goes to the top level of the config:
+
+```yaml
+# @package _global_
+model: {encoder: {_target_: my_project.Encoder, size: 512}}
+pipeline:
+  - {module: encoder, inputs: {x: image}, output: logits}
+```
+
+Set the default in `config.yaml` with `defaults: [{model: large}, _self_]`. See
+[Hydra](https://hydra.cc/docs/tutorials/basic/your_first_app/config_groups/) for more.
+
 ## Stages
 
 Use stages to train in several runs, such as pretraining and then fine-tuning. Each is a file in
@@ -177,7 +193,8 @@ Dictionaries are merged, lists are replaced, and `null` removes an entry. To go 
 optimizer to several, a stage therefore sets `optimizer`, `pipeline` and `loss` to `null` and
 adds `optimizers`, see [adversarial.yaml](../examples/recipes/configs/stage/adversarial.yaml).
 
-A stage can also switch a config group, with `defaults: [{override /model: large}, _self_]`.
+A stage can also switch a [config group](#config-groups), with
+`defaults: [{override /model: large}, _self_]`.
 
 When a stage changes a `_target_`, for example to another optimizer, the arguments of the old
 one are dropped. Set the ones to keep again.

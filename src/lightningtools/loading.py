@@ -2,7 +2,6 @@
 
 import functools
 import inspect
-import re
 from collections.abc import Collection, Generator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from glob import glob, has_magic
@@ -93,50 +92,41 @@ def add_partial(key: str | None, value: Any) -> Any:
     return {k: add_partial(k, v) for k, v in value.items()}
 
 
-def create(key: str, value: Any, **convert: Any) -> Any:
+def create(key: str, value: Any) -> Any:
     if not OmegaConf.is_config(value):
         return value
     if key in DELAYED_KEYS:
         value = add_partial(key, OmegaConf.to_container(value, resolve=True))
-    return instantiate(value, **convert)
+    # plain lists and dicts, which is what most functions and modules expect
+    return instantiate(value, _convert_="all")
 
 
-def is_used(cfg: DictConfig, key: Any) -> bool:
-    """Whether other parts of the config seem to refer to a key at the top level, such as
-    ${loss}, ${..loss}, ${loss.ce} and ${resolver:loss}, but not ${other.loss}.
-    """
-    config: Any = OmegaConf.to_container(cfg)
-    others = str({k: v for k, v in config.items() if k != key})
-    return re.search(rf"\$\{{[^}}]*(?<![\w.])(\.\.+)?{key}\b", others) is not None
+def own_module_config(cfg: DictConfig) -> dict[str, Any]:
+    """The class of the project to train, as _target_, and its own arguments."""
+    config = dict(cfg.get("lightning_module") or {})
+    if misplaced := sorted(MODULE_KEYS & set(config)):
+        raise ValueError(
+            f"{misplaced} in `lightning_module` have to be at the top level of the config. "
+            "To get them from a config group of your own, see Config groups in "
+            "docs/config.md."
+        )
+    return config
 
 
 def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
-    """The class to train and its arguments. They are either all in lightning_module, or
-    at the top level, where lightning_module can add a subclass and its other arguments.
+    """The class to train and its arguments, which are those at the top level of the config
+    and the ones that lightning_module adds for a subclass.
     """
-    config = dict(cfg.get("lightning_module") or {})
+    config = own_module_config(cfg)
     module_cls = get_class(config.pop("_target_", TARGET))
-    convert: dict[str, Any] = {}
-    if "model" not in config:
-        config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
-        # plain lists and dicts, which is what most functions and modules expect
-        convert = {"_convert_": "all"}
-    # projects can have a `model` group of their own
-    elif unused := sorted(
-        k for k in cfg if k in MODULE_KEYS - {"model"} and not is_used(cfg, k)
-    ):
-        # not an error, since is_used cannot find everything
-        logger.warning(
-            f"{unused} at the top level of the config do not seem to be used, since `model` "
-            "is in `lightning_module`. Move them there too."
-        )
+    config |= {str(k): cfg[k] for k in cfg if k in MODULE_KEYS}
     for key in ("gradient_clip_val", "accumulate_grad_batches"):
         value = (cfg.get("trainer") or {}).get(key)
         if value is not None:
             if config.get(key) not in (None, value):
                 raise ValueError(f"{key} is also set in the trainer, remove one.")
             config[key] = value
-    return module_cls, {k: create(k, v, **convert) for k, v in config.items()}
+    return module_cls, {k: create(k, v) for k, v in config.items()}
 
 
 def build_module(cfg: DictConfig) -> BaseLightningModule:

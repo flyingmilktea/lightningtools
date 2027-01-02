@@ -35,6 +35,7 @@ from lightningtools.loading import (
     build_module,
     ignore_pickled_optimizers,
     load_pretrained_module,
+    own_module_config,
 )
 from lightningtools.stages import STAGE, drop_replaced_arguments
 
@@ -174,10 +175,7 @@ def check_names(cfg):
     """
     if "load_optimizer" in cfg:
         raise ValueError("`load_optimizer` in the config is now called `resume`.")
-    used = TOP_LEVEL_KEYS
-    if "model" in (cfg.get("lightning_module") or {}):
-        used = used - MODULE_KEYS  # split_module_config rejects those
-    unused = [str(key) for key in used if key not in cfg]
+    unused = [str(key) for key in TOP_LEVEL_KEYS if key not in cfg]
     for key in set(map(str, cfg)) - TOP_LEVEL_KEYS:
         if match := difflib.get_close_matches(key, unused, 1, cutoff=0.85):
             raise ValueError(
@@ -188,10 +186,10 @@ def check_names(cfg):
 
 def check_config(cfg):
     """List everything that is missing at once, before loading anything."""
-    module = cfg.get("lightning_module") or {}
     missing = []
+    own_config = own_module_config(cfg)
     # a subclass with arguments of its own may create its model from those
-    if cfg.get("model") is None and "model" not in module and len(module) < 2:
+    if cfg.get("model") is None and len(own_config) < 2:
         missing.append("`model`, a module or several by name")
     if cfg.get("data") is None:
         missing.append("`data`, with `train` and optionally `val`")

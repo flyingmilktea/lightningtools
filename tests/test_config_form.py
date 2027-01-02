@@ -207,6 +207,19 @@ def test_stage_switches_a_config_group(compose_stage, overrides):
     assert cfg.optimizer == {"_target_": "torch.optim.SGD"}
 
 
+def test_group_with_settings_for_the_top_level(compose_stage, tmp_path):
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "full.yaml").write_text(
+        "# @package _global_\nmodel: {_target_: large}\npipeline: [b]"
+    )
+    stage = "defaults: [{override /model: full}, _self_]\n"
+
+    cfg = compose_stage(stage + "trainer: {max_epochs: 1}")
+
+    assert cfg.model == {"_target_": "large"}
+    assert cfg.pipeline == ["b"]
+
+
 def test_stage_changes_an_object_of_the_group_it_switches_to(compose_stage):
     cfg = compose_stage(SWITCH_MODEL + "model: {net: {_target_: Other, size: 2}}")
 

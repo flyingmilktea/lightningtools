@@ -272,7 +272,7 @@ def export_pipeline(
 
 
 def get_model_configs(cfg: DictConfig) -> dict[str, Any]:
-    model = (cfg.get("lightning_module") or {}).get("model") or cfg.get("model")
+    model = cfg.model
     if "_target_" in model:
         model = {MODEL_NAME: model}
     return {

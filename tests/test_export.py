@@ -379,7 +379,7 @@ def test_fallback_mistakes(tmp_path, fallback, error):
 def test_model_configs():
     cfg = OmegaConf.create({"model": MODEL_CONFIG})
     assert get_model_configs(cfg) == {"model": MODEL_CONFIG}
-    cfg = OmegaConf.create({"lightning_module": {"model": {"net": MODEL_CONFIG}}})
+    cfg = OmegaConf.create({"model": {"net": MODEL_CONFIG}})
     assert get_model_configs(cfg) == {"net": MODEL_CONFIG}
 
 
