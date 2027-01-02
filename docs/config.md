@@ -34,7 +34,9 @@ pipeline:
 - Any function works, `build` is only a habit to have one file for each model.
 - The name in `model`, here `speaker_encoder`, stands for all its modules in `params` and
   `compile`. To swap the model, only change its `_target_` to one with the same methods.
-- Weights have the names in `modules`, such as `resnet.weight`. Two models cannot use the same one.
+- Weights have the names in `modules`, such as `resnet.weight`. Two models cannot use the same one,
+  so to use a function twice, let it take a name as an argument. A `copy.deepcopy` of its modules
+  does not work, since the methods still use the original ones.
 - For a copy that is not trained, return it in `modules` after `requires_grad_(False)`, see
   [target_network.py](../examples/recipes/target_network.py).
 - Only modules are moved to the GPU. Move other tensors in the method, with `table.to(x.device)`.

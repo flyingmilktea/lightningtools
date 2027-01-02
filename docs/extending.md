@@ -27,7 +27,6 @@ around the backward and the optimizer step work here too, although optimization 
 | Override | To change |
 | --- | --- |
 | `backward` | The backward, such as to scale the loss |
-| `optimizer_zero_grad` | When gradients are cleared |
 | `configure_gradient_clipping` | How gradients are clipped. Also called without `gradient_clip_val` |
 | `optimizer_step` | Whether and how weights are updated |
 | `lr_scheduler_step` | When the learning rate changes |
