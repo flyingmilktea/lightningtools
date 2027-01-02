@@ -61,6 +61,7 @@ def describe_loss(loss: Loss) -> str:
     if loss.scale != 1:
         text += f" × {loss.scale:g}"
     notes = ["train only"] if loss.train_only else []
+    notes += ["validation only"] if loss.val_only else []
     if loss.start_step > 0:
         notes.append(f"from step {loss.start_step}")
     return f"{text}  ({', '.join(notes)})" if notes else text

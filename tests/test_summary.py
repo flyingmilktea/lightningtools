@@ -36,6 +36,7 @@ def test_one_optimizer(summarize):
     summary = summarize(
         "scheduler",
         "+loss.penalty={fn: models.generator_loss, inputs: {score_fake: logits}, scale: 0.1}",
+        "+loss.extra={fn: models.generator_loss, inputs: {score_fake: logits}, val_only: true}",
         "+trainer.gradient_clip_val=1",
     )
 
@@ -44,6 +45,7 @@ def test_one_optimizer(summarize):
         train      model(x=image) → logits
         loss       ce: cross_entropy(input=logits, target=label)
                    penalty: generator_loss(score_fake=logits) × 0.1
+                   extra: generator_loss(score_fake=logits)  (validation only)
         metrics    accuracy(logits, label)
         optimizer  AdamW, lr 0.05
         scheduler  NoamLR, updated every step

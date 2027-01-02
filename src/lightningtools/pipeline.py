@@ -218,7 +218,9 @@ def collect_results(
 
 
 class Loss:
-    """One entry of a loss. With train_only, it is not part of the total in validation."""
+    """One entry of a loss. With train_only, it is not part of the total in validation.
+    With val_only, it is only part of that one.
+    """
 
     def __init__(
         self,
@@ -226,12 +228,16 @@ class Loss:
         scale: float = 1,
         start_step: int = -1,
         train_only: bool = False,
+        val_only: bool = False,
     ):
+        if train_only and val_only:
+            raise ValueError(f"{call.name} is set to both `train_only` and `val_only`.")
         self.call = call
         self.name = call.name
         self.scale = scale
         self.start_step = start_step
         self.train_only = train_only
+        self.val_only = val_only
 
     def __call__(self, /, **values: Any) -> dict[str, Any]:
         return {k: v * self.scale for k, v in self.call(**values).items()}
@@ -268,7 +274,8 @@ class LossSet:
         return [
             loss
             for loss in self.losses
-            if step >= loss.start_step and (is_training or not loss.train_only)
+            if step >= loss.start_step
+            and not (loss.val_only if is_training else loss.train_only)
         ]
 
     def __call__(

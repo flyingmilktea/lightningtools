@@ -113,6 +113,14 @@ loss:
   adv: {fn: my_project.adversarial_loss, scale: 0.1, train_only: true}
 ```
 
+`val_only` is the opposite. Use both to give a loss another weight in validation:
+
+```yaml
+loss:
+  mel: {fn: my_project.mel_loss, scale: 90, train_only: true}
+  mel_val: {fn: my_project.mel_loss, scale: 20, val_only: true, output: mel}   # logged as valid/mel
+```
+
 ### Steps
 
 A step is one training batch, counted over all epochs from 0. That is what `start_step` means, as

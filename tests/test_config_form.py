@@ -966,6 +966,54 @@ def test_train_only_loss_is_left_out_of_validation(fit, load_config):
     assert metrics["valid/loss"] == metrics["valid/mel"]
 
 
+def test_loss_can_have_another_weight_in_validation(fit):
+    mse = {"fn": mean_square, "output": "mse"}
+    module = make_simple_module(
+        loss={
+            "mse": {**mse, "scale": 10, "train_only": True},
+            "mse_val": {**mse, "scale": 2, "val_only": True},
+        }
+    )
+    batch = {"x": torch.ones(2, 4)}
+    expected = mean_square(module.model(batch["x"]))
+    for optimizer_idx, scale in ((0, 10), (None, 2)):
+        _, losses, _ = module.compute_loss("main", batch, optimizer_idx)
+        assert losses == {"mse": scale * expected, "loss": scale * expected}
+
+    metrics = fit(module, val=True).callback_metrics
+    assert {"train/mse", "valid/mse"} <= set(metrics)
+    assert not [name for name in metrics if "mse_val" in name]
+    assert metrics["valid/loss"] == metrics["valid/mse"]
+
+
+def test_val_only_loss_does_not_train():
+    module = make_simple_module(
+        loss={
+            "mse": mean_square,
+            "other": {"fn": mean_square, "val_only": True},
+        }
+    )
+    _, losses, _ = module.compute_loss("main", {"x": torch.ones(2, 4)}, 0)
+    assert set(losses) == {"mse", "loss"}
+    _, losses, _ = module.compute_loss("main", {"x": torch.ones(2, 4)})
+    assert set(losses) == {"mse", "other", "loss"}
+
+
+def test_wrong_val_only_is_rejected(load_config):
+    only_val = {"fn": mean_square, "val_only": True}
+    with pytest.raises(ValueError, match="every loss of main has `val_only: true`"):
+        make_simple_module(loss={"mse": only_val})
+    with pytest.raises(ValueError, match="loss mse .*both `train_only` and `val_only`"):
+        make_simple_module(loss={"mse": {**only_val, "train_only": True}})
+    with pytest.raises(ValueError, match="'val_only'.* of metric a are only for"):
+        make_simple_module(metrics={"a": only_val})
+    cfg = load_config("gan", "+optimizers.d.loss.extra={fn: toy.shift, val_only: true}")
+    with pytest.raises(
+        ValueError, match=r"\['extra'\] of d .*only g is used in validation"
+    ):
+        build_module(cfg)
+
+
 def test_validation_needs_a_loss():
     with pytest.raises(ValueError, match="every loss has `train_only: true`"):
         make_simple_module(loss={"mse": {"fn": mean_square, "train_only": True}})

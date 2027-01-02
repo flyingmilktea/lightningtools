@@ -41,7 +41,7 @@ class OptimizerConfig:
 
 # settings that are allowed in each kind of entry in the config
 CALL_OPTIONS = {"fn", "inputs", "output"}
-LOSS_ONLY_OPTIONS = {"scale", "start_step", "train_only"}
+LOSS_ONLY_OPTIONS = {"scale", "start_step", "train_only", "val_only"}
 LOSS_OPTIONS = CALL_OPTIONS | LOSS_ONLY_OPTIONS
 NODE_OPTIONS = CALL_OPTIONS | {"module"} | set(inspect.signature(Node).parameters)
 NODE_OPTIONS -= {"call"}
@@ -199,7 +199,7 @@ def make_losses(
     modules: dict[str, torch.nn.Module],
     prefix: str = "loss",
 ) -> list[Loss]:
-    """Losses also take scale, start_step and train_only."""
+    """Losses also take the options in LOSS_ONLY_OPTIONS."""
     losses = []
     for name, item in drop_null(config).items():
         options = {}
@@ -279,6 +279,25 @@ def check_optimizer(name: str, config: Mapping[str, Any]) -> None:
         reject(not config.get(key), f"`{where}{key}` is missing or empty.")
 
 
+def check_phases(losses: Mapping[str, LossSet], validated: str) -> None:
+    """Training needs a loss for every optimizer, and validation for the one it uses."""
+    reject(
+        all(loss.train_only for loss in losses[validated].losses),
+        "every loss has `train_only: true`, but validation needs at least one.",
+    )
+    for name, loss_set in losses.items():
+        val_only = [x.call.default_output for x in loss_set.losses if x.val_only]
+        reject(
+            len(val_only) == len(loss_set.losses),
+            f"every loss of {name} has `val_only: true`, but training needs at least one.",
+        )
+        reject(
+            val_only and name != validated,
+            f"`val_only` losses {val_only} of {name} would never run, since only "
+            f"{validated} is used in validation.",
+        )
+
+
 def make_plan(
     model: Model,
     optimizers: Mapping[str, Mapping[str, Any]],
@@ -299,10 +318,7 @@ def make_plan(
         plan.losses[name] = LossSet(make_losses(config.pop("loss"), modules, prefix))
         plan.optimizers[name] = OptimizerConfig(**config)
     first = plan.order[0]
-    reject(
-        all(loss.train_only for loss in plan.losses[first].losses),
-        "every loss has `train_only: true`, but validation needs at least one.",
-    )
+    check_phases(plan.losses, first)
     plan.metrics = MetricSet(make_metrics(metrics, modules))
     names = {x.call.default_output for x in plan.losses[first].losses}
     clash = names & set(drop_null(metrics))
