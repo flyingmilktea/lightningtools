@@ -229,6 +229,18 @@ def test_sampler_that_is_a_class_is_created():
     assert node["sampler"].scale == 2
 
 
+@pytest.mark.parametrize("key", ["gradient_clip_val", "accumulate_grad_batches"])
+@pytest.mark.parametrize("prefix", ["+", "+lightning_module."])
+@pytest.mark.parametrize("trainer", [(), (4,)])
+def test_settings_outside_the_trainer_are_rejected(load_config, key, prefix, trainer):
+    in_trainer = [f"trainer.{key}={value}" for value in trainer]
+    cfg = load_config("classifier", f"{prefix}{key}=2", *in_trainer)
+
+    for check in (check_config, build_module):
+        with pytest.raises(ValueError, match=f"`{key}` has to be set in `trainer`"):
+            check(cfg)
+
+
 def test_settings_in_lightning_module_are_rejected():
     settings = {
         "_target_": "conftest.ToyModule",

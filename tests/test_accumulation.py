@@ -126,12 +126,8 @@ def test_setting_in_the_trainer(load_config, tmp_path):
     trainer = build_trainer(load_config("classifier", accumulate, *target))
     assert trainer.accumulate_grad_batches == 1  # lightning would refuse it
 
-    with pytest.raises(ValueError, match="remove one"):
-        build_module(
-            load_config("classifier", accumulate, "+accumulate_grad_batches=2")
-        )
     with pytest.raises(ValueError, match="number of batches from 1, not `0`"):
-        build_module(load_config("classifier", "+accumulate_grad_batches=0"))
+        build_module(load_config("classifier", "trainer.accumulate_grad_batches=0"))
 
 
 def test_shown_before_training(fit):

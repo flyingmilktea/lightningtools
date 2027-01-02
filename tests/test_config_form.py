@@ -909,8 +909,6 @@ def test_clipping_can_be_set_in_the_trainer(load_config, tmp_path, target):
         assert build_trainer(cfg).gradient_clip_val is None
     assert build_module(cfg).gradient_clip_val == 0.5
 
-    with pytest.raises(ValueError, match="remove one"):
-        build_module(load_config("classifier", clipping, "+gradient_clip_val=1"))
     with pytest.raises(ValueError, match="can only be `norm`"):
         build_trainer(
             load_config("classifier", "trainer.gradient_clip_algorithm=value")

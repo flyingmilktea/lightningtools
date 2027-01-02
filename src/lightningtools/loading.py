@@ -15,8 +15,10 @@ from omegaconf import DictConfig, OmegaConf
 from lightningtools.trainer import BaseLightningModule
 
 TARGET = "lightningtools.trainer.BaseLightningModule"
-# arguments of BaseLightningModule that can be set at the top level of the config
-MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters)
+# settings of the trainer that the module applies
+TRAINER_KEYS = {"gradient_clip_val", "accumulate_grad_batches"}
+# arguments of BaseLightningModule that are set at the top level of the config
+MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters) - TRAINER_KEYS
 # arguments of the trainer that lightning does not allow with manual optimization, and the
 # value that turns them off. The module has its own version of the first two
 MANUAL_KEYS = {
@@ -110,22 +112,22 @@ def own_module_config(cfg: DictConfig) -> dict[str, Any]:
             "To get them from a config group of your own, see Config groups in "
             "docs/config.md."
         )
+    trainer = cfg.get("trainer") or {}
+    for key in TRAINER_KEYS:
+        if any(x.get(key) not in (None, trainer.get(key)) for x in (cfg, config)):
+            raise ValueError(f"`{key}` has to be set in `trainer`.")
     return config
 
 
 def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
-    """The class to train and its arguments, which are those at the top level of the config
-    and the ones that lightning_module adds for a subclass.
+    """The class to train and its arguments, those at the top level of the config,
+    the ones that lightning_module adds for a subclass, and TRAINER_KEYS.
     """
     config = own_module_config(cfg)
     module_cls = get_class(config.pop("_target_", TARGET))
     config |= {str(k): cfg[k] for k in cfg if k in MODULE_KEYS}
-    for key in ("gradient_clip_val", "accumulate_grad_batches"):
-        value = (cfg.get("trainer") or {}).get(key)
-        if value is not None:
-            if config.get(key) not in (None, value):
-                raise ValueError(f"{key} is also set in the trainer, remove one.")
-            config[key] = value
+    trainer = cfg.get("trainer") or {}
+    config |= {k: trainer[k] for k in TRAINER_KEYS if trainer.get(k) is not None}
     return module_cls, {k: create(k, v) for k, v in config.items()}
 
 
