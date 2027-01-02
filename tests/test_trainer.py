@@ -17,14 +17,18 @@ from lightningtools.summary import describe_run
 from lightningtools.trainer import BaseLightningModule, gradient_norm
 
 
-@pytest.mark.parametrize("names", [("g",), ("g", "d")])
-def test_fit_updates_every_optimizer(fit, names):
+@pytest.mark.parametrize(
+    ("names", "same_batch", "steps"),
+    [(("g",), True, 20), (("g", "d"), True, 40), (("g", "d"), False, 20)],
+)
+def test_fit_updates_every_optimizer(fit, names, same_batch, steps):
     module = ToyModule(names)
+    module.same_batch = same_batch
     before = {k: v.clone() for k, v in module.state_dict().items()}
 
     trainer = fit(module, val=True)
 
-    assert trainer.global_step == 20
+    assert trainer.global_step == steps
     for name, weight in module.state_dict().items():
         assert not torch.equal(before[name], weight), name
     for name in names:

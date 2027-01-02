@@ -57,6 +57,7 @@ def test_epoch_ends_with_a_step(fit):
 
 def test_optimizers_accumulate_their_own_turns(fit):
     module = Recorder(("g", "d"), accumulate=2)
+    module.same_batch = False
 
     fit(module, loader=loader_of(2, 14))  # 7 batches, g has 4 turns and d has 3
 

@@ -98,7 +98,7 @@ trainer: {accumulate_grad_batches: 4}
 ```
 
 An epoch ends with a step, even if fewer batches are left. The gradient is then still divided by 4,
-same as in Lightning. With several optimizers, each one counts its own turns.
+same as in Lightning. With several optimizers, each one counts its own batches.
 
 `max_steps`, schedulers with `scheduler_interval: step` and `every_n_train_steps` of
 `ModelCheckpoint` count steps of the optimizer. `val_check_interval`, `log_every_n_steps` and the
@@ -128,8 +128,8 @@ trainer:
 ```
 
 Validation, `lightning_export` and fine-tuning then use the averaged weights, and resuming
-continues with the regular ones. With several optimizers, every turn counts as a step of the
-average.
+continues with the regular ones. With several optimizers, each one of them counts as a step
+of the average.
 
 ## torch.compile
 

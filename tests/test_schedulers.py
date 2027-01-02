@@ -15,7 +15,7 @@ def test_step_schedulers_follow_their_optimizer(fit):
             configure_schedulers=lambda optimizers: [
                 {"scheduler": NoamLR(optimizers[0], 5), "interval": "step"},
                 {
-                    "scheduler": NoamLR(optimizers[1], 5),
+                    "scheduler": NoamLR(optimizers[1], 10),
                     "interval": "step",
                     "frequency": 2,
                 },
@@ -23,9 +23,9 @@ def test_step_schedulers_follow_their_optimizer(fit):
         )
     )
 
-    # 20 batches alternate between 2 optimizers
+    # 20 batches for each of them
     schedulers = [config.scheduler for config in trainer.lr_scheduler_configs]
-    assert [scheduler.last_epoch for scheduler in schedulers] == [10, 5]
+    assert [scheduler.last_epoch for scheduler in schedulers] == [20, 10]
     assert trainer.optimizers[1].param_groups[0]["lr"] == pytest.approx(0.01)
 
 

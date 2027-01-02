@@ -50,10 +50,17 @@ def test_results_are_not_printed_by_default(fit, messages):
 
 
 @pytest.mark.parametrize(
-    ("names", "shown"), [(("g",), {"loss"}), (("g", "d"), {"loss_g", "loss_d"})]
+    ("names", "same_batch", "shown"),
+    [
+        (("g",), True, {"loss"}),
+        (("g", "d"), True, {"loss"}),
+        (("g", "d"), False, {"loss_g", "loss_d"}),
+    ],
 )
-def test_progress_bar_shows_total_loss(fit, names, shown):
-    trainer = fit(ToyModule(names), enable_progress_bar=True)
+def test_progress_bar_shows_total_loss(fit, names, same_batch, shown):
+    module = ToyModule(names)
+    module.same_batch = same_batch
+    trainer = fit(module, enable_progress_bar=True)
 
     bar = trainer.progress_bar_callback
     metrics = bar.get_metrics(trainer, trainer.lightning_module)

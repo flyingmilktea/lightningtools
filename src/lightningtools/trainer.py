@@ -47,7 +47,7 @@ class BaseLightningModule(L.LightningModule):
         optimizers: Mapping[str, Any] | None = None,
         gradient_clip_val: float | None = None,
         accumulate_grad_batches: int = 1,
-        same_batch: bool = False,
+        same_batch: bool = True,
         raise_eval_errors: bool = False,
         print_results: bool = False,
         compile: bool | Iterable[str] | Mapping[str, Any] = False,
@@ -67,8 +67,8 @@ class BaseLightningModule(L.LightningModule):
         ReduceLROnPlateau follows scheduler_monitor instead, by default valid/loss.
 
         optimizers replaces pipeline, loss, optimizer and scheduler when there are
-        several, with one of each by name. They take turns on batches, or all run on
-        every batch with same_batch. Validation uses the first one.
+        several, with one of each by name. All of them run on every batch, or take turns
+        on batches if same_batch is false. Validation uses the first one.
 
         gradient_clip_val limits the norm of gradients, for each optimizer. Those in
         optimizers can have one of their own. The norm before that is always logged.

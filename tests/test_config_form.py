@@ -107,13 +107,15 @@ def test_scheduler_from_config(fit, load_config):
 def test_optimizers_only_train_their_own_params(fit, load_config):
     _, trainer = train(fit, load_config("gan"))
 
-    # 8 batches in turns, each optimizer has a weight and a bias
-    assert trainer.global_step == 8
+    # 8 batches for both, each optimizer has a weight and a bias
+    assert trainer.global_step == 16
     assert [len(x.param_groups[0]["params"]) for x in trainer.optimizers] == [2, 2]
 
 
-def test_repeat_gives_an_optimizer_more_turns(fit, load_config):
-    cfg = load_config("gan", "+optimizers.d.repeat=3")
+@pytest.mark.parametrize(("same_batch", "expected"), [(True, [8, 24]), (False, [2, 6])])
+def test_repeat_runs_an_optimizer_more_often(fit, load_config, same_batch, expected):
+    """On the same batch, or on different ones."""
+    cfg = load_config("gan", "+optimizers.d.repeat=3", f"+same_batch={same_batch}")
     module, _ = train(fit, cfg)
 
     assert module.optimizer_order == ["g", "d", "d", "d"]
@@ -121,11 +123,11 @@ def test_repeat_gives_an_optimizer_more_turns(fit, load_config):
         next(iter(optimizer.state.values()))["step"].item()
         for optimizer in module.trainer.optimizers
     ]
-    assert steps == [2, 6]
+    assert steps == expected
 
 
-def test_same_batch_runs_every_optimizer_on_it(fit, load_config):
-    module, trainer = train(fit, load_config("gan", "+same_batch=true"))
+def test_every_optimizer_runs_on_every_batch(fit, load_config):
+    module, trainer = train(fit, load_config("gan"))
 
     assert trainer.global_step == 16
     batch = next(iter(trainer.datamodule.val_dataloader()))
@@ -134,7 +136,9 @@ def test_same_batch_runs_every_optimizer_on_it(fit, load_config):
 
 
 def test_schedulers_count_their_own_turns(load_config):
-    module = build_module(load_config("gan", "+optimizers.d.repeat=2"))
+    module = build_module(
+        load_config("gan", "+optimizers.d.repeat=2", "+same_batch=false")
+    )
 
     assert [module.count_turns(i, i % 3) for i in range(6)] == [0, 0, 1, 1, 2, 3]
     module.same_batch = True

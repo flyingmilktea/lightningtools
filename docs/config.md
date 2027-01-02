@@ -146,10 +146,12 @@ inference:
 | `params` | Names in `model` that it trains |
 | `optimizer`, `scheduler`, `pipeline`, `loss` | Same as at the top level with one optimizer |
 | `gradient_clip_val` | Limit for its gradients, instead of the one in `trainer`. 0 for no limit |
-| `repeat` | Number of turns in a row, 1 by default |
+| `repeat` | How often it runs in a row, 1 by default |
 
-Optimizers take turns, one batch each. `same_batch: true` at the top level runs all of them on
-every batch.
+Every batch is used by all optimizers, one after the other. With `same_batch: false` at the top
+level, they take turns instead, one batch each, so each one only sees a part of the data in an epoch.
+Use that with `repeat` to train a discriminator several times on different batches. Without it,
+`repeat` uses the same batch several times.
 
 Validation only runs the pipeline and losses of the first optimizer, so put the one that matters
 most first. `metrics` are also only computed for that one, in training too.

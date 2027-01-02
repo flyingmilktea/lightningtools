@@ -1,4 +1,4 @@
-# Two optimizers that take turns, one batch each.
+# Two optimizers, which both run on every batch.
 model:
   generator: {_target_: models.Net}
   discriminator: {_target_: models.Net, out: 1}

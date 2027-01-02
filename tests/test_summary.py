@@ -53,7 +53,7 @@ def test_one_optimizer(summarize):
 
 
 def test_several_optimizers(summarize):
-    summary = summarize("gan", "+optimizers.d.repeat=2")
+    summary = summarize("gan", "+optimizers.d.repeat=2", "+same_batch=false")
 
     assert summary == textwrap.dedent(
         """\
