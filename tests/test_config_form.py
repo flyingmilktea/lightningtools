@@ -10,9 +10,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+import hydra
 import pytest
 import torch
 from conftest import find_project, needs_export, needs_save_on_exception, project_env
+from hydra.core.hydra_config import HydraConfig
 from lightning.pytorch.callbacks import ModelCheckpoint
 from loguru import logger
 from omegaconf import OmegaConf
@@ -29,7 +31,7 @@ from lightningtools.cli import (
 from lightningtools.export import export_pipeline, load_module
 from lightningtools.loading import build_module, load_pretrained_module
 from lightningtools.runtime import load
-from lightningtools.stages import drop_arguments
+from lightningtools.stages import drop_arguments, drop_replaced_arguments
 from lightningtools.trainer import (
     BaseLightningModule,
     first_sample,
@@ -45,13 +47,15 @@ def train(fit, cfg, **kwargs):
 
 # names of metrics besides the total, and output of inference
 CASES = {
-    "classifier": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
-    "scheduler": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
-    "chain": ({"main/mse"}, "reconstruction", (3, 4)),
-    "flow_matching": ({"main/mse"}, "sample", (3, 4)),
-    "language_model": ({"main/ce"}, "sample", (3, 11)),
-    "gan": ({"g/adv", "d/adv"}, "fake", (3, 4)),
-    "vocoder": ({"main/mel"}, "fake", (3, 4)),
+    "classifier": ({"train/ce", "train/accuracy"}, "logits", (3, 4)),
+    "scheduler": ({"train/ce", "train/accuracy"}, "logits", (3, 4)),
+    "target_network": ({"train/mse", "train/similar"}, "reconstruction", (3, 4)),
+    "data_nodes": ({"train/ce"}, "logits", (3, 4)),
+    "chain": ({"train/mse"}, "reconstruction", (3, 4)),
+    "flow_matching": ({"train/mse"}, "sample", (3, 4)),
+    "language_model": ({"train/ce"}, "sample", (3, 11)),
+    "gan": ({"train_g/adv", "train_d/adv"}, "fake", (3, 4)),
+    "vocoder": ({"train/mel"}, "fake", (3, 4)),
 }
 
 
@@ -63,15 +67,15 @@ def test_use_case_trains_and_exports(fit, load_config, tmp_path, name):
     module, trainer = train(fit, load_config(name), max_epochs=3)
 
     logged = set(trainer.callback_metrics)
-    assert {f"train_{x}" for x in metrics} <= logged
+    assert metrics <= logged
     assert "valid/loss" in logged
     changed = [
         k for k, v in first.state_dict().items() if not v.equal(module.state_dict()[k])
     ]
     assert changed == list(module.state_dict())
 
-    data = build_data(load_config(name)).val_dataset
-    batch = torch.utils.data.default_collate([data[i] for i in range(3)])
+    cfg = load_config(name, "data.batch_size=3")
+    batch = next(iter(build_data(cfg).val_dataloader()))
     batch = {
         "prompt" if k == "tokens" and name == "language_model" else k: v
         for k, v in batch.items()
@@ -103,13 +107,15 @@ def test_scheduler_from_config(fit, load_config):
 def test_optimizers_only_train_their_own_params(fit, load_config):
     _, trainer = train(fit, load_config("gan"))
 
-    # 8 batches in turns, each optimizer has a weight and a bias
-    assert trainer.global_step == 8
+    # 8 batches for both, each optimizer has a weight and a bias
+    assert trainer.global_step == 16
     assert [len(x.param_groups[0]["params"]) for x in trainer.optimizers] == [2, 2]
 
 
-def test_repeat_gives_an_optimizer_more_turns(fit, load_config):
-    cfg = load_config("gan", "+optimizers.d.repeat=3")
+@pytest.mark.parametrize(("same_batch", "expected"), [(True, [8, 24]), (False, [2, 6])])
+def test_repeat_runs_an_optimizer_more_often(fit, load_config, same_batch, expected):
+    """On the same batch, or on different ones."""
+    cfg = load_config("gan", "+optimizers.d.repeat=3", f"+same_batch={same_batch}")
     module, _ = train(fit, cfg)
 
     assert module.optimizer_order == ["g", "d", "d", "d"]
@@ -117,11 +123,11 @@ def test_repeat_gives_an_optimizer_more_turns(fit, load_config):
         next(iter(optimizer.state.values()))["step"].item()
         for optimizer in module.trainer.optimizers
     ]
-    assert steps == [2, 6]
+    assert steps == expected
 
 
-def test_same_batch_runs_every_optimizer_on_it(fit, load_config):
-    module, trainer = train(fit, load_config("gan", "+same_batch=true"))
+def test_every_optimizer_runs_on_every_batch(fit, load_config):
+    module, trainer = train(fit, load_config("gan"))
 
     assert trainer.global_step == 16
     batch = next(iter(trainer.datamodule.val_dataloader()))
@@ -130,7 +136,9 @@ def test_same_batch_runs_every_optimizer_on_it(fit, load_config):
 
 
 def test_schedulers_count_their_own_turns(load_config):
-    module = build_module(load_config("gan", "+optimizers.d.repeat=2"))
+    module = build_module(
+        load_config("gan", "+optimizers.d.repeat=2", "+same_batch=false")
+    )
 
     assert [module.count_turns(i, i % 3) for i in range(6)] == [0, 0, 1, 1, 2, 3]
     module.same_batch = True
@@ -152,6 +160,81 @@ def test_stage_replaces_an_optimizer(tmp_path):
     assert "optimizer SGD, lr 0.01" in summary
     assert "clipping gradient norm 0.5" in summary
     assert "is now torch.optim.SGD, without ['betas'] of torch.optim.AdamW" in log
+
+
+@pytest.fixture
+def compose_stage(tmp_path):
+    """Composes a config with a stage like hydra does for a run, then drops arguments."""
+    files = {
+        "config": "defaults: [{model: small}, {callbacks: [a]}, _self_]\n"
+        "optimizer: {_target_: torch.optim.AdamW, lr: 1, betas: [0, 0]}",
+        "model/small": "net: {_target_: Small, size: 1}",
+        "model/large": "net: {_target_: Large, size: 2, depth: 2}",
+        "callbacks/a": "a: 1",
+        "callbacks/b": "b: 1",
+    }
+
+    def compose(stage, *overrides):
+        for name, text in (files | {"stage/s": stage}).items():
+            path = tmp_path / f"{name}.yaml"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        with hydra.initialize_config_dir(str(tmp_path), version_base="1.3"):
+            cfg = hydra.compose(
+                "config",
+                adapt_overrides(["stage=s", *overrides]),
+                return_hydra_config=True,
+            )
+            HydraConfig.instance().set_config(cfg)
+            drop_replaced_arguments(cfg)
+        return cfg
+
+    yield compose
+    HydraConfig.instance().cfg = None
+
+
+SWITCH_MODEL = """
+defaults: [{override /model: large}, _self_]
+optimizer: {_target_: torch.optim.SGD}
+"""
+
+
+@pytest.mark.parametrize("overrides", [(), ("model=large",)])
+def test_stage_switches_a_config_group(compose_stage, overrides):
+    cfg = compose_stage(SWITCH_MODEL, *overrides)
+
+    assert cfg.model.net == {"_target_": "Large", "size": 2, "depth": 2}
+    assert cfg.optimizer == {"_target_": "torch.optim.SGD"}
+
+
+def test_group_with_settings_for_the_top_level(compose_stage, tmp_path):
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "full.yaml").write_text(
+        "# @package _global_\nmodel: {_target_: large}\npipeline: [b]"
+    )
+    stage = "defaults: [{override /model: full}, _self_]\n"
+
+    cfg = compose_stage(stage + "trainer: {max_epochs: 1}")
+
+    assert cfg.model == {"_target_": "large"}
+    assert cfg.pipeline == ["b"]
+
+
+def test_stage_changes_an_object_of_the_group_it_switches_to(compose_stage):
+    cfg = compose_stage(SWITCH_MODEL + "model: {net: {_target_: Other, size: 2}}")
+
+    assert cfg.model.net == {"_target_": "Other", "size": 2}
+
+
+def test_stage_switches_a_list_of_configs(compose_stage, messages):
+    cfg = compose_stage(
+        "defaults: [{override /callbacks: [b]}, _self_]\n"
+        "optimizer: {_target_: torch.optim.SGD}"
+    )
+
+    assert cfg.callbacks == {"b": 1}
+    assert "betas" in cfg.optimizer
+    assert "arguments of objects that stage s replaces are kept" in messages[0]
 
 
 BASE = {
@@ -193,8 +276,8 @@ PLATEAU = (
         # follows each validation, not each epoch
         (None, {"val_check_interval": 0.5}, 4),
         (None, {"check_val_every_n_epoch": 2}, 1),
-        ("train_main/loss", {}, 2),
-        ("train_main/loss", {"limit_val_batches": 0}, 2),
+        ("train/loss", {}, 2),
+        ("train/loss", {"limit_val_batches": 0}, 2),
     ],
 )
 def test_plateau_scheduler_from_config(fit, load_config, monitor, options, steps):
@@ -210,9 +293,15 @@ def test_plateau_scheduler_from_config(fit, load_config, monitor, options, steps
     assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(lr)
 
 
-def test_plateau_scheduler_with_unknown_monitor(fit, load_config):
-    cfg = load_config("classifier", PLATEAU, "+scheduler_monitor=valid/typo")
-    with pytest.raises(ValueError, match="valid/typo, which is not one of"):
+@pytest.mark.parametrize(
+    ("monitor", "hint"),
+    # the second one was its name in older versions
+    [("valid/los", "valid/loss"), ("train_main/loss", "train/loss")],
+)
+def test_plateau_scheduler_with_unknown_monitor(fit, load_config, monitor, hint):
+    cfg = load_config("classifier", PLATEAU, f"+scheduler_monitor={monitor}")
+    message = f"{monitor}, which is not one of .* Did you mean `{hint}`"
+    with pytest.raises(ValueError, match=message):
         train(fit, cfg)
 
 
@@ -325,9 +414,20 @@ def make_module(**overrides) -> Any:
         ({"output": "y"}, "belong to the nodes of `pipeline`"),
         ({"pipeline": [{"module": "c"}]}, r"c in a pipeline is not one of"),
         ({"pipeline": [{"output": "y"}]}, "needs `module` or `fn`"),
-        ({"model": {"a": 1}}, r"check \['a'\]"),
+        ({"model": {"a": 1}}, r"\['a'\] in `model` have to be modules"),
         ({"model": {"trainer": torch.nn.Identity()}}, "a in a pipeline"),
         ({"metrics": {"l": lambda z: z.mean()}}, "both a loss and a metric"),
+        (
+            {"metrics": {"m": {"fn": lambda z: z.mean(), "output": "l"}}},
+            "both a loss and a metric",
+        ),
+        (
+            {
+                "loss": {"l": {"fn": lambda z: z.mean(), "output": "m"}},
+                "metrics": {"m": lambda z: z.mean()},
+            },
+            "both a loss and a metric",
+        ),
         ({"metrics": {"loss": lambda z: z.mean()}}, "rename that metric"),
         (
             {"metrics": {"m": {"fn": lambda z: z.mean(), "scale": 2}}},
@@ -448,19 +548,10 @@ def test_subclass_with_config_at_the_top_level(load_config):
     assert module.optimizer_order == ["main"]
 
 
-def scale(module, x, factor=2):
-    return module(x) * factor
-
-
-def test_function_that_takes_the_module():
-    """For modules of other libraries. Weights keep their names."""
-    module = make_module(
-        pipeline=[{"module": "a", "fn": "test_config_form.scale", "output": "z"}]
-    )
-    x = torch.ones(1, 4)
-
-    assert torch.equal(module({"x": x})["z"], module.a(x) * 2)
-    assert "a.weight" in module.state_dict()
+@pytest.mark.parametrize("fn", ["my_project.scale", torch.relu])
+def test_function_next_to_a_module_is_rejected(fn):
+    with pytest.raises(ValueError, match="fn of a has to be the name of a method"):
+        make_module(pipeline=[{"module": "a", "fn": fn, "output": "z"}])
 
 
 class HookOptimizerModule(BaseLightningModule):
@@ -522,7 +613,7 @@ def test_simple_module_trains_without_subclass(fit):
 
     assert trainer.global_step == 20
     assert not torch.equal(before, module.model.weight)
-    assert "train_main/mse" in trainer.callback_metrics
+    assert "train/mse" in trainer.callback_metrics
     assert "valid/mse" in trainer.callback_metrics
     assert module({"x": torch.zeros(3, 4)})["y"].shape == (3, 1)
 
@@ -829,8 +920,6 @@ def test_clipping_can_be_set_in_the_trainer(load_config, tmp_path, target):
         assert build_trainer(cfg).gradient_clip_val is None
     assert build_module(cfg).gradient_clip_val == 0.5
 
-    with pytest.raises(ValueError, match="remove one"):
-        build_module(load_config("classifier", clipping, "+gradient_clip_val=1"))
     with pytest.raises(ValueError, match="can only be `norm`"):
         build_trainer(
             load_config("classifier", "trainer.gradient_clip_algorithm=value")
@@ -887,3 +976,71 @@ def test_reserved_names_are_rejected(name):
 def test_wrong_repeat_is_rejected(load_config, repeat):
     with pytest.raises(ValueError, match=f"repeat of optimizer d .*not `{repeat}`"):
         build_module(load_config("gan", f"+optimizers.d.repeat={repeat}"))
+
+
+def test_train_only_loss_is_left_out_of_validation(fit, load_config):
+    cfg = load_config("vocoder", "stage=adversarial")
+    _, trainer = train(fit, cfg, max_epochs=1)
+
+    metrics = trainer.callback_metrics
+    assert {"train_g/adv", "train_g/mel"} <= set(metrics)
+    assert "valid/adv" not in metrics
+    assert metrics["valid/loss"] == metrics["valid/mel"]
+
+
+def test_loss_can_have_another_weight_in_validation(fit):
+    mse = {"fn": mean_square, "output": "mse"}
+    module = make_simple_module(
+        loss={
+            "mse": {**mse, "scale": 10, "train_only": True},
+            "mse_val": {**mse, "scale": 2, "val_only": True},
+        }
+    )
+    batch = {"x": torch.ones(2, 4)}
+    expected = mean_square(module.model(batch["x"]))
+    for optimizer_idx, scale in ((0, 10), (None, 2)):
+        _, losses, _ = module.compute_loss("main", batch, optimizer_idx)
+        assert losses == {"mse": scale * expected, "loss": scale * expected}
+
+    metrics = fit(module, val=True).callback_metrics
+    assert {"train/mse", "valid/mse"} <= set(metrics)
+    assert not [name for name in metrics if "mse_val" in name]
+    assert metrics["valid/loss"] == metrics["valid/mse"]
+
+
+def test_val_only_loss_does_not_train():
+    module = make_simple_module(
+        loss={
+            "mse": mean_square,
+            "other": {"fn": mean_square, "val_only": True},
+        }
+    )
+    _, losses, _ = module.compute_loss("main", {"x": torch.ones(2, 4)}, 0)
+    assert set(losses) == {"mse", "loss"}
+    _, losses, _ = module.compute_loss("main", {"x": torch.ones(2, 4)})
+    assert set(losses) == {"mse", "other", "loss"}
+
+
+def test_wrong_val_only_is_rejected(load_config):
+    only_val = {"fn": mean_square, "val_only": True}
+    with pytest.raises(ValueError, match="every loss of main has `val_only: true`"):
+        make_simple_module(loss={"mse": only_val})
+    with pytest.raises(ValueError, match="loss mse .*both `train_only` and `val_only`"):
+        make_simple_module(loss={"mse": {**only_val, "train_only": True}})
+    with pytest.raises(ValueError, match="'val_only'.* of metric a are only for"):
+        make_simple_module(metrics={"a": only_val})
+    cfg = load_config("gan", "+optimizers.d.loss.extra={fn: toy.shift, val_only: true}")
+    with pytest.raises(
+        ValueError, match=r"\['extra'\] of d .*only g is used in validation"
+    ):
+        build_module(cfg)
+
+
+def test_validation_needs_a_loss():
+    with pytest.raises(ValueError, match="every loss has `train_only: true`"):
+        make_simple_module(loss={"mse": {"fn": mean_square, "train_only": True}})
+
+
+def test_train_only_is_not_for_metrics():
+    with pytest.raises(ValueError, match="'train_only'.* of metric a are only for"):
+        make_simple_module(metrics={"a": {"fn": mean_square, "train_only": True}})

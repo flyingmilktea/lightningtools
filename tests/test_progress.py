@@ -29,7 +29,7 @@ def test_validation_results_are_printed_every_epoch(fit, messages):
 
     results = [x for x in messages if x.startswith("epoch")]
     assert len(results) == 2
-    assert results[0].startswith("epoch 0, step 20: valid/")
+    assert results[0].startswith("epoch 0, step 19: valid/")
     assert "valid/loss" in results[1]
 
 
@@ -40,7 +40,7 @@ def test_training_results_are_printed_without_validation(fit, messages):
 
     results = [x for x in messages if x.startswith("epoch")]
     assert len(results) == 2
-    assert "train_g/loss" in results[0]
+    assert "train/loss" in results[0]
 
 
 def test_results_are_not_printed_by_default(fit, messages):
@@ -50,10 +50,17 @@ def test_results_are_not_printed_by_default(fit, messages):
 
 
 @pytest.mark.parametrize(
-    ("names", "shown"), [(("g",), {"loss"}), (("g", "d"), {"loss_g", "loss_d"})]
+    ("names", "same_batch", "shown"),
+    [
+        (("g",), True, {"loss"}),
+        (("g", "d"), True, {"loss"}),
+        (("g", "d"), False, {"loss_g", "loss_d"}),
+    ],
 )
-def test_progress_bar_shows_total_loss(fit, names, shown):
-    trainer = fit(ToyModule(names), enable_progress_bar=True)
+def test_progress_bar_shows_total_loss(fit, names, same_batch, shown):
+    module = ToyModule(names)
+    module.same_batch = same_batch
+    trainer = fit(module, enable_progress_bar=True)
 
     bar = trainer.progress_bar_callback
     metrics = bar.get_metrics(trainer, trainer.lightning_module)

@@ -4,7 +4,6 @@ import json
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +16,7 @@ from torch.utils._pytree import tree_map
 from lightningtools._notes import add_note
 from lightningtools.binding import BoundCall
 from lightningtools.cli import build_data, hydra_entry_point
-from lightningtools.config import MODEL_NAME
+from lightningtools.config import MODEL_NAME, Model
 from lightningtools.loading import (
     average_checkpoints,
     find_checkpoints,
@@ -149,26 +148,46 @@ def export_graphs(
     return {"programs": programs, "accepts": accepts}
 
 
+def find_entry(fn: Any, model: Model) -> tuple[str | None, str | None]:
+    """Name in `model` and method of what a node calls. None if it is not from there."""
+    for name, methods in model.methods.items():
+        for method, candidate in methods.items():
+            if candidate is fn:
+                return name, method
+    method = "forward"
+    if hasattr(fn, "__self__"):
+        fn, method = fn.__self__, fn.__name__
+    for name in set(model.members) - set(model.methods):
+        if model.modules[name] is fn:
+            return name, method
+    return None, None
+
+
 def export_weights(
-    name: str, call: BoundCall, configs: Mapping[str, Any], path: Path, prefix: str
+    name: str,
+    call: BoundCall,
+    model: Model,
+    configs: Mapping[str, Any],
+    path: Path,
+    prefix: str,
 ) -> dict[str, Any]:
-    fn: Any = call.fn
-    if isinstance(fn, partial) and isinstance(fn.args[0], torch.nn.Module):
-        module, method = fn.args[0], import_path(fn.func, name)
-    else:
-        module = getattr(fn, "__self__", fn)
-        method = "forward" if fn is module else getattr(fn, "__name__", None)
-    if not isinstance(module, torch.nn.Module):
-        return {"target": import_path(fn, name), "wiring": call.wiring}
-    if name not in configs:
+    """Save what is needed to build the entry of model that a node calls."""
+    entry, method = find_entry(call.fn, model)
+    if entry is None:
+        return {"target": import_path(call.fn, name), "wiring": call.wiring}
+    if entry not in configs:
         raise ValueError(
             f"the fallback for {name} needs its config with a `_target_` in `model`."
         )
+    if entry in model.methods:
+        weights = {k: model.modules[k].state_dict() for k in model.members[entry]}
+    else:
+        weights = model.modules[entry].state_dict()
     file = f"{prefix}.pt"
-    torch.save(module.state_dict(), path / file)
+    torch.save(weights, path / file)
     return {
         "target": None,
-        "config": configs[name],
+        "config": configs[entry],
         "fn": method,
         "wiring": call.wiring,
         "file": file,
@@ -201,7 +220,7 @@ def export_pipeline(
     dimensions that can change size. Defaults to the first one, the batch.
 
     fallback has names of nodes to save as weights instead of a graph. Those need the
-    code of their model to run. configs has the hydra config of each module by name.
+    code of their model to run. configs has the hydra config of each entry of model.
     """
     if not hasattr(torch.export.Dim, "DYNAMIC"):
         raise RuntimeError(f"export needs torch 2.6 or newer, not {torch.__version__}.")
@@ -230,7 +249,9 @@ def export_pipeline(
             result, variants = record_node(call, node.sampler, example | outputs)
             outputs |= result
             if name in fallback:
-                described |= export_weights(name, call, configs or {}, tmp, prefix)
+                described |= export_weights(
+                    name, call, module.model_entries, configs or {}, tmp, prefix
+                )
             else:
                 modules = module.pipeline_modules()
                 described |= export_graphs(
@@ -243,14 +264,15 @@ def export_pipeline(
             "nodes": exported,
         }
         (tmp / MANIFEST).write_text(json.dumps(manifest, indent=2), "utf8")
+        pipeline = load(tmp)  # can draw random weights, so before setting the seed
         torch.manual_seed(0)
-        assert_same_outputs(outputs, load(tmp)(**example))
+        assert_same_outputs(outputs, pipeline(**example))
         shutil.copytree(tmp, path, dirs_exist_ok=True)
     logger.info(f"exported {[node['name'] for node in exported]} to {path}")
 
 
 def get_model_configs(cfg: DictConfig) -> dict[str, Any]:
-    model = (cfg.get("lightning_module") or {}).get("model") or cfg.get("model")
+    model = cfg.model
     if "_target_" in model:
         model = {MODEL_NAME: model}
     return {

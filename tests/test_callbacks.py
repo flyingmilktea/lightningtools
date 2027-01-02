@@ -22,7 +22,7 @@ def test_outlier_detector_ignores_skipped_steps(fit, tmp_path):
 
 def test_outlier_detector_keeps_statistics_on_resume(fit, tmp_path):
     def make_detector() -> Any:
-        return OutlierDetector(tmp_path / "outliers", log_key="x", start_log=0)
+        return OutlierDetector(tmp_path / "outliers", log_key="x", start_step=0)
 
     detector = make_detector()
     for _ in range(100):
@@ -63,7 +63,7 @@ def test_outliers_of_several_optimizers(fit, tmp_path, same_batch):
     # two losses with the same name
     for name in ("g", "d"):
         module.losses[name] = lambda y=f"y_{name}", **values: {"adv": values[y] ** 2}
-    detector: Any = OutlierDetector(tmp_path, "key", start_log=0, sd_threshold=-100)
+    detector: Any = OutlierDetector(tmp_path, "key", start_step=0, sd_threshold=-100)
     samples = [{"x": torch.rand(4), "key": str(i)} for i in range(8)]
     loader = torch.utils.data.DataLoader(samples, batch_size=2)  # ty: ignore
 
@@ -81,3 +81,11 @@ def test_warmer_sets_nested_attribute(fit):
     fit(module, callbacks=[WarmerScheduler("g.weight_of_loss", warmup_steps=40)])
 
     assert module.g.weight_of_loss == 0.5
+
+
+def test_warmer_counts_batches(fit):
+    module: Any = ToyModule(("g", "d"))
+    module.same_batch = True
+    module.weight = 0
+    fit(module, callbacks=[WarmerScheduler("weight", warmup_steps=20, start_step=10)])
+    assert module.weight == 0.5

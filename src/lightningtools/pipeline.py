@@ -218,11 +218,26 @@ def collect_results(
 
 
 class Loss:
-    def __init__(self, call: BoundCall, scale: float = 1, start_step: int = -1):
+    """One entry of a loss. With train_only, it is not part of the total in validation.
+    With val_only, it is only part of that one.
+    """
+
+    def __init__(
+        self,
+        call: BoundCall,
+        scale: float = 1,
+        start_step: int = -1,
+        train_only: bool = False,
+        val_only: bool = False,
+    ):
+        if train_only and val_only:
+            raise ValueError(f"{call.name} is set to both `train_only` and `val_only`.")
         self.call = call
         self.name = call.name
         self.scale = scale
         self.start_step = start_step
+        self.train_only = train_only
+        self.val_only = val_only
 
     def __call__(self, /, **values: Any) -> dict[str, Any]:
         return {k: v * self.scale for k, v in self.call(**values).items()}
@@ -247,19 +262,30 @@ class MetricSet:
 
 
 class LossSet:
-    """Computes named losses, except those before their start_step."""
+    """Computes named losses, except those before their start_step. optimizer_idx is only
+    set in training, as for pipelines.
+    """
 
     def __init__(self, losses: Iterable[Loss]):
         self.losses = list(losses)
         self.warnings = OverwriteWarnings()
 
+    def active(self, step: int, is_training: bool) -> list[Loss]:
+        return [
+            loss
+            for loss in self.losses
+            if step >= loss.start_step
+            and not (loss.val_only if is_training else loss.train_only)
+        ]
+
     def __call__(
         self,
         /,
         step: int = 0,
+        optimizer_idx: int | None = None,
         skipped: Iterable[tuple[Node, str]] | None = None,
         **values: Any,
     ) -> dict[str, Any]:
-        active = [loss for loss in self.losses if step >= loss.start_step]
+        active = self.active(step, optimizer_idx is not None)
         values["step"] = step
         return collect_results(active, values, skipped, self.warnings, kind="loss")

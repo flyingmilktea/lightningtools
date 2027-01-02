@@ -9,23 +9,32 @@ from lightning.pytorch.plugins.precision import MixedPrecision, Precision
 from loguru import logger
 from omegaconf import OmegaConf
 
+from lightningtools import reporter
 from lightningtools.cli import register_resolvers
 from lightningtools.config import OptimizerConfig
+from lightningtools.loading import build_module
+from lightningtools.optimizing import gradient_norm
+from lightningtools.summary import describe_run
 from lightningtools.trainer import BaseLightningModule
 
 
-@pytest.mark.parametrize("names", [("g",), ("g", "d")])
-def test_fit_updates_every_optimizer(fit, names):
+@pytest.mark.parametrize(
+    ("names", "same_batch", "steps"),
+    [(("g",), True, 20), (("g", "d"), True, 40), (("g", "d"), False, 20)],
+)
+def test_fit_updates_every_optimizer(fit, names, same_batch, steps):
     module = ToyModule(names)
+    module.same_batch = same_batch
     before = {k: v.clone() for k, v in module.state_dict().items()}
 
     trainer = fit(module, val=True)
 
-    assert trainer.global_step == 20
+    assert trainer.global_step == steps
     for name, weight in module.state_dict().items():
         assert not torch.equal(before[name], weight), name
     for name in names:
-        assert f"train_{name}/loss" in trainer.callback_metrics
+        section = "train" if len(names) == 1 else f"train_{name}"
+        assert f"{section}/loss" in trainer.callback_metrics
     assert "valid/loss" in trainer.callback_metrics
 
 
@@ -148,8 +157,10 @@ def test_gradients_are_clipped_without_loss_scale(fit, scale):
     module.gradient_clip_val = 0.5
     before = [p.detach().clone() for p in module.parameters()]
 
-    fit(module, plugins=[plugin], limit_train_batches=1)
+    trainer = fit(module, plugins=[plugin], limit_train_batches=1)
 
+    # the gradient is 2 * y * x, and y is 0 in this batch for the first sample
+    assert 0.5 < trainer.callback_metrics["train/grad_norm"] < 100
     moved = [(a - b.detach()).flatten() for a, b in zip(before, module.parameters())]
     assert torch.cat(moved).norm() == pytest.approx(0.5, rel=1e-3)
 
@@ -204,3 +215,177 @@ def test_hook_set_on_the_object_is_kept(fit):
     trainer = fit(module, limit_train_batches=4)
 
     assert len(calls) == trainer.global_step == 4
+
+
+@pytest.mark.parametrize("same_batch", [False, True])
+def test_pipeline_waits_for_its_first_loss(fit, same_batch):
+    """Like a discriminator that starts later."""
+    module: Any = ToyModule(("g", "d"))
+    module.same_batch = same_batch
+    module.losses["d"].losses[0].start_step = 10
+    steps: dict[str, list[int]] = {"g": [], "d": []}
+    for name in ("g", "d"):
+        pipeline = module.pipelines[name]
+
+        def run(pipeline=pipeline, name=name, **values):
+            steps[name].append(values["step"])
+            result = pipeline(**values)
+            module.pipelines[name].skipped = pipeline.skipped
+            return result
+
+        run.skipped = []  # ty: ignore
+        module.pipelines[name] = run
+    start = module.d.weight.detach().clone()
+
+    fit(module, val=True)
+
+    trained = [step for step in steps["d"] if step]
+    assert trained
+    assert min(trained) >= 10
+    assert min(steps["g"]) == 0
+    assert not torch.equal(module.d.weight, start)
+
+
+def logged(trainer, name):
+    return [
+        float(values[name]) for _, values in trainer.logger.metrics if name in values
+    ]
+
+
+@pytest.mark.parametrize("limit", [None, 0.01])
+@pytest.mark.parametrize("batches", [1, 4])
+def test_gradient_norm_is_logged_before_clipping(fit, limit, batches):
+    class Module(ToyModule):
+        def on_before_optimizer_step(self, optimizer):
+            grads = [p.grad.flatten() for p in optimizer.param_groups[0]["params"]]
+            norms.append(torch.cat(grads).norm().item())
+
+    norms: list[float] = []
+    module = Module()
+    module.gradient_clip_val = limit
+    module.accumulate_grad_batches = batches
+
+    trainer = fit(module, log_every_n_steps=batches)
+
+    found = logged(trainer, "train/grad_norm")
+    assert len(norms) == 20 // batches
+    assert found == pytest.approx(norms, rel=1e-4)
+    assert max(found) > 0.01
+
+
+def test_optimizers_with_their_own_limit(fit):
+    """Each weight moves by at most the limit, since lr is 1."""
+    module: Any = ToyModule(("a", "b", "c"), lr=1.0)
+    module.same_batch = True
+    module.gradient_clip_val = 0.5
+    module.optimizer_configs["b"].gradient_clip_val = 0.25
+    module.optimizer_configs["c"].gradient_clip_val = 0
+    for name in "abc":
+        torch.nn.init.constant_(getattr(module, name).weight, 100.0)
+    before = {k: v.clone() for k, v in module.state_dict().items()}
+
+    trainer = fit(module, limit_train_batches=1)
+
+    moved = {}
+    for name in "abc":
+        parts = [
+            (v - before[k]).flatten()
+            for k, v in module.state_dict().items()
+            if k.startswith(name)
+        ]
+        moved[name] = torch.cat(parts).norm().item()
+    assert moved["a"] == pytest.approx(0.5, rel=1e-3)
+    assert moved["b"] == pytest.approx(0.25, rel=1e-3)
+    assert moved["c"] == pytest.approx(
+        trainer.callback_metrics["train_c/grad_norm"].item(), rel=1e-3
+    )
+    rows = dict(describe_run(module, trainer))
+    assert rows["clipping"] == [
+        "a: gradient norm 0.5",
+        "b: gradient norm 0.25",
+        "c: none",
+    ]
+
+
+def test_gradient_norm_of_sparse_gradients():
+    dense, sparse = (torch.nn.Parameter(torch.zeros(4, 2)) for _ in range(2))
+    dense.grad = torch.tensor([[3.0, 0], [0, 0], [0, 0], [0, 0]])
+    sparse.grad = torch.sparse_coo_tensor(
+        torch.tensor([[1, 1]]), torch.tensor([[2.0, 0], [2.0, 0]]), (4, 2)
+    )
+    assert gradient_norm([dense, sparse]).item() == 5
+
+
+@pytest.mark.parametrize("value", [-1, "high"])
+def test_wrong_limit_of_an_optimizer(load_config, value):
+    cfg = load_config("gan", f"+optimizers.d.gradient_clip_val={value}")
+    with pytest.raises(
+        ValueError, match=f"gradient_clip_val of optimizer d .* `{value}`"
+    ):
+        build_module(cfg)
+
+
+def test_limit_of_an_optimizer_in_the_config(load_config):
+    limits = ["trainer.gradient_clip_val=2", "+optimizers.d.gradient_clip_val=1"]
+    module = build_module(load_config("gan", *limits))
+    assert [module.clip_val_of(name) for name in ("g", "d")] == [2, 1]
+
+
+def test_gradient_norm_is_logged_between_steps(fit):
+    """The logger writes at batches 3, 6, 9 and so on, and the optimizer steps at 4 and 8."""
+    module = ToyModule()
+    module.accumulate_grad_batches = 4
+    trainer = fit(module, log_every_n_steps=3)
+    assert len(logged(trainer, "train/grad_norm")) >= 4
+
+
+def module_that_records_steps(same_batch=False, batches=1):
+    """Also reports the step, to compare it with the one in the logs."""
+    module: Any = ToyModule(("g", "d"))
+    module.same_batch = same_batch
+    module.accumulate_grad_batches = batches
+    seen: dict[str, list[int]] = {"g": [], "d": []}
+
+    def make_loss(name):
+        def loss(step, **values):
+            if module.training:
+                seen[name].append(step)
+            reporter.report(f"step_{name}", float(step))
+            return {"l": values[f"y_{name}"] ** 2}
+
+        return loss
+
+    for name in seen:
+        module.losses[name] = make_loss(name)
+    return module, seen
+
+
+@pytest.mark.parametrize("batches", [1, 4])
+@pytest.mark.parametrize("same_batch", [False, True])
+def test_steps_are_batches(fit, tmp_path, same_batch, batches):
+    module, seen = module_that_records_steps(same_batch, batches)
+    trainer = fit(module, val=True, max_epochs=2, val_check_interval=10)
+    trainer.save_checkpoint(tmp_path / "last.ckpt")
+
+    steps = list(range(40))
+    expected = (
+        {"g": steps, "d": steps} if same_batch else {"g": steps[::2], "d": steps[1::2]}
+    )
+    assert seen == expected
+
+    # same as the step that lightning gives to loggers
+    for name in ("step_g", "step_d", "valid/step_g"):
+        found = [(x, v[name]) for x, v in trainer.logger.metrics if name in v]
+        assert found
+        # the last one of each optimizer when they take turns
+        assert all(0 <= step - value < 2 for step, value in found), name
+        if same_batch:
+            assert all(step == value for step, value in found), name
+    # one batch for each optimizer if they take turns
+    media = [step for step, name in trainer.logger.media if name == "direct_d"]
+    assert media == ([0, 10, 20, 30] if same_batch else [1, 11, 21, 31])
+
+    resumed, seen = module_that_records_steps(same_batch, batches)
+    fit(resumed, max_epochs=3, ckpt_path=tmp_path / "last.ckpt")
+    assert min(seen["g"]) == 40
+    assert max(seen["d"]) == 59

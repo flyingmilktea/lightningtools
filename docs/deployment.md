@@ -1,24 +1,19 @@
 # Deployment
 
 Write the inference pipeline of a checkpoint to a folder, using the same config as in
-training. This fails if the exported pipeline gives different results.
+training. This fails if the exported pipeline gives different results. It needs torch 2.6 or newer,
+and 2.10 for a sampler with a `cache`.
 
 ```sh
 lightning_export last_ckpt=last.ckpt export.dir=deploy
 ```
 
 If it was trained in a stage, add the same one, such as `stage=finetune`.
+The folder is enough to
+[run the model](../README.md#common-commands), without the config, the model code or any training
+library.
 
-Run it without the config, the model code or any training library:
-
-```python
-from lightningtools.runtime import load
-
-pipeline = load("deploy", device="cuda")
-logits = pipeline(image=images)["logits"]
-```
-
-## Samplers and options
+## Samplers
 
 Set a sampler for models that run in a loop, or write your own as a function, see
 [samplers.py](../src/lightningtools/samplers.py). It goes next to `model`, or on a node of
@@ -31,12 +26,9 @@ sampler:
   cache: cache  # optional, an output that the network takes back for the next token
 ```
 
-Exporting needs torch 2.6 or newer, and 2.10 with a `cache`.
-
 Arguments of a sampler without a default, such as `noise`, are values of the batch or of nodes
-before it. Those with a default, such as `steps`, are settings. They are only set in the config,
-even if the batch has a value with the same name. For an input that is optional, add `**kwargs`
-to your sampler, which gets all values that are left.
+before it. Those with a default, such as `steps`, are settings, which only come from the config. For
+an input that is optional, add `**kwargs` to your sampler, which gets all values that are left.
 
 An exported pipeline lets you change settings for each call:
 
@@ -44,7 +36,7 @@ An exported pipeline lets you change settings for each call:
 pipeline(noise=noise, settings={"steps": 50})
 ```
 
-Export options in the config:
+## Options
 
 ```yaml
 export:
@@ -55,14 +47,14 @@ export:
   # dimensions that can change size, defaults to only the first one
   dynamic:
     tokens: [0, 1]
-  # nodes that torch.export cannot handle. Saves weights, and needs the model code to run
+  # nodes that torch.export cannot handle, such as decoder or encoder.encode for a method.
+  # Saves weights, and needs the model code to run
   fallback: [decoder]
 ```
 
 ## Averaging checkpoints
 
-Export can average the weights of several checkpoints, so that you can compare averages without
-training again. Keep the checkpoints in training:
+Export can average the weights of several checkpoints. Keep them in training:
 
 ```yaml
 trainer:

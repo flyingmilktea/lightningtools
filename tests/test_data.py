@@ -11,7 +11,7 @@ from torch.utils.data import default_collate, default_convert
 
 from lightningtools.callbacks import SwitchDataLoaderScheduler
 from lightningtools.cli import check_config
-from lightningtools.data import DataModule, make_loader
+from lightningtools.data import DataModule, SkipSample, make_loader
 from lightningtools.flops import first_sample_of
 
 
@@ -406,3 +406,65 @@ def test_own_sampler_decides_the_order(kind):
     batches = [(batch["x"][:, 0] * 40).round().tolist() for batch in loader]
     assert batches == [[3, 1], [2, 0]]
     assert first_sample_of(loader)["x"].shape == (1, 4)
+
+
+class PickyDataset(BrokenDataset):
+    """Also leaves out every fourth sample on purpose."""
+
+    def __getitem__(self, index):
+        if index % 4 == 3:
+            raise SkipSample("too short" if index < 200 else "too long")
+        return super().__getitem__(index)
+
+
+@pytest.mark.parametrize("num_workers", [0, 2])
+@pytest.mark.parametrize("skip_errors", [0, 100])
+def test_samples_skipped_on_purpose(messages, num_workers, skip_errors):
+    """More than the limit of skip_errors, which they do not count towards."""
+    dataset = PickyDataset([], size=500)
+    loader = make_loader(
+        dataset, batch_size=5, num_workers=num_workers, skip_errors=skip_errors
+    )
+
+    for _ in range(2):
+        assert labels(loader) == [i for i in range(500) if i % 4 != 3]
+
+    assert [str(m).strip() for m in messages] == [
+        "skipped 125 of 500 samples: too long (75), too short (50)"
+    ]
+
+
+def test_real_errors_still_count():
+    with pytest.raises(OSError, match="cannot read file 4"):
+        list(make_loader(PickyDataset([4]), batch_size=2, skip_errors=0))
+    with pytest.raises(RuntimeError, match="more than 1 samples failed"):
+        list(make_loader(PickyDataset([4, 5]), batch_size=2, skip_errors=1))
+
+
+def test_reasons_are_logged_for_a_part_of_an_epoch(fit, messages):
+    datamodule = DataModule(PickyDataset([]), batch_size=4, shuffle=False)
+    fit(ToyModule(), datamodule=datamodule, limit_train_batches=2)
+    found = [str(m) for m in messages if "too short" in str(m)]
+    assert len(found) == 1
+
+
+@pytest.mark.parametrize("batch_size", [1, 4])
+def test_every_sample_skipped_is_an_error(batch_size):
+    subset: Any = torch.utils.data.Subset(PickyDataset([]), [3, 7, 11])
+    with pytest.raises(
+        RuntimeError, match=r"every sample was skipped: too short \(3\)"
+    ):
+        list(make_loader(subset, batch_size=batch_size))
+
+
+def test_skip_sample_where_it_does_not_work(digits):
+    def skip(batch):
+        raise SkipSample("too short")
+
+    with pytest.raises(
+        SkipSample, match=r"too short\. .* not in collate_fn or transform"
+    ):
+        list(make_loader(PickyDataset([]), batch_size=2, transform=skip))
+    streaming = digits.to_iterable_dataset().map(skip)
+    with pytest.raises(SkipSample, match=r"too short\. .* nor for streaming"):
+        list(make_loader(streaming, batch_size=2))

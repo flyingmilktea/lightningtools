@@ -14,7 +14,8 @@ optimizers:
       - {module: discriminator, inputs: {x: fake}, output: score_fake}
     loss:
       mel: models.reconstruction
-      adv: models.generator_loss
+      # not part of valid/loss, which says how good the result is
+      adv: {fn: models.generator_loss, train_only: true}
   d:
     params: [discriminator]
     optimizer: {_target_: torch.optim.AdamW, lr: 1e-4}

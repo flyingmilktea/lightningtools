@@ -2,7 +2,6 @@
 
 import functools
 import inspect
-import re
 from collections.abc import Collection, Generator, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from glob import glob, has_magic
@@ -16,10 +15,17 @@ from omegaconf import DictConfig, OmegaConf
 from lightningtools.trainer import BaseLightningModule
 
 TARGET = "lightningtools.trainer.BaseLightningModule"
-# arguments of BaseLightningModule that can be set at the top level of the config
-MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters)
-# arguments of the trainer that lightning does not allow with manual optimization
-CLIPPING_KEYS = ("gradient_clip_val", "gradient_clip_algorithm")
+# settings of the trainer that the module applies
+TRAINER_KEYS = {"gradient_clip_val", "accumulate_grad_batches"}
+# arguments of BaseLightningModule that are set at the top level of the config
+MODULE_KEYS = set(inspect.signature(BaseLightningModule).parameters) - TRAINER_KEYS
+# arguments of the trainer that lightning does not allow with manual optimization, and the
+# value that turns them off. The module has its own version of the first two
+MANUAL_KEYS = {
+    "gradient_clip_val": None,
+    "accumulate_grad_batches": 1,
+    "gradient_clip_algorithm": None,
+}
 # settings that are or contain an optimizer, scheduler or sampler, see add_partial
 DELAYED_KEYS = {
     "optimizer",
@@ -88,51 +94,41 @@ def add_partial(key: str | None, value: Any) -> Any:
     return {k: add_partial(k, v) for k, v in value.items()}
 
 
-def create(key: str, value: Any, **convert: Any) -> Any:
+def create(key: str, value: Any) -> Any:
     if not OmegaConf.is_config(value):
         return value
     if key in DELAYED_KEYS:
         value = add_partial(key, OmegaConf.to_container(value, resolve=True))
-    return instantiate(value, **convert)
+    # plain lists and dicts, which is what most functions and modules expect
+    return instantiate(value, _convert_="all")
 
 
-def is_used(cfg: DictConfig, key: Any) -> bool:
-    """Whether other parts of the config seem to refer to a key at the top level, such as
-    ${loss}, ${..loss}, ${loss.ce} and ${resolver:loss}, but not ${other.loss}.
-    """
-    config: Any = OmegaConf.to_container(cfg)
-    others = str({k: v for k, v in config.items() if k != key})
-    return re.search(rf"\$\{{[^}}]*(?<![\w.])(\.\.+)?{key}\b", others) is not None
+def own_module_config(cfg: DictConfig) -> dict[str, Any]:
+    """The class of the project to train, as _target_, and its own arguments."""
+    config = dict(cfg.get("lightning_module") or {})
+    if misplaced := sorted(MODULE_KEYS & set(config)):
+        raise ValueError(
+            f"{misplaced} in `lightning_module` have to be at the top level of the config. "
+            "To get them from a config group of your own, see Config groups in "
+            "docs/config.md."
+        )
+    trainer = cfg.get("trainer") or {}
+    for key in TRAINER_KEYS:
+        if any(x.get(key) not in (None, trainer.get(key)) for x in (cfg, config)):
+            raise ValueError(f"`{key}` has to be set in `trainer`.")
+    return config
 
 
 def split_module_config(cfg: DictConfig) -> tuple[Any, dict[str, Any]]:
-    """The class to train and its arguments. They are either all in lightning_module, or
-    at the top level, where lightning_module can add a subclass and its other arguments.
+    """The class to train and its arguments, those at the top level of the config,
+    the ones that lightning_module adds for a subclass, and TRAINER_KEYS.
     """
-    config = dict(cfg.get("lightning_module") or {})
+    config = own_module_config(cfg)
     module_cls = get_class(config.pop("_target_", TARGET))
-    convert: dict[str, Any] = {}
-    if "model" not in config:
-        config |= {k: cfg[k] for k in cfg if k in MODULE_KEYS}
-        # plain lists and dicts, which is what most functions and modules expect
-        convert = {"_convert_": "all"}
-    # projects can have a `model` group of their own
-    elif unused := sorted(
-        k for k in cfg if k in MODULE_KEYS - {"model"} and not is_used(cfg, k)
-    ):
-        # not an error, since is_used cannot find everything
-        logger.warning(
-            f"{unused} at the top level of the config do not seem to be used, since `model` "
-            "is in `lightning_module`. Move them there too."
-        )
-    clip = (cfg.get("trainer") or {}).get("gradient_clip_val")
-    if clip is not None:
-        if config.get("gradient_clip_val") not in (None, clip):
-            raise ValueError(
-                "gradient_clip_val is also set in the trainer, remove one."
-            )
-        config["gradient_clip_val"] = clip
-    return module_cls, {k: create(k, v, **convert) for k, v in config.items()}
+    config |= {str(k): cfg[k] for k in cfg if k in MODULE_KEYS}
+    trainer = cfg.get("trainer") or {}
+    config |= {k: trainer[k] for k in TRAINER_KEYS if trainer.get(k) is not None}
+    return module_cls, {k: create(k, v) for k, v in config.items()}
 
 
 def build_module(cfg: DictConfig) -> BaseLightningModule:

@@ -8,10 +8,12 @@ import numpy as np
 import torch
 from lightning.pytorch.callbacks import Callback
 
-from lightningtools.utils import rgetattr, rsetattr
+from lightningtools.utils import count_batches, rgetattr, rsetattr
 
 
 class WarmerScheduler(Callback):
+    """Raises an attribute of the module from 0 to 1. Steps are training batches."""
+
     def __init__(self, attribute: str, warmup_steps: int, start_step: int = 0):
         super().__init__()
         self.attribute = attribute
@@ -19,12 +21,13 @@ class WarmerScheduler(Callback):
         self.warmup_steps = warmup_steps
 
     def on_train_batch_end(self, trainer, pl_module, *args, **kwargs):
-        new_val = self.get_value(trainer.global_step)
+        # for the next batch
+        new_val = self.get_value(count_batches(trainer) + 1)
         rsetattr(pl_module, self.attribute, new_val)
         pl_module.log(f"warmer/{self.attribute}", new_val, on_step=True)
 
-    def get_value(self, global_step: int) -> float:
-        val = (global_step - self.start_step) / self.warmup_steps
+    def get_value(self, step: int) -> float:
+        val = (step - self.start_step) / self.warmup_steps
         return min(max(val, 0), 1)
 
 
@@ -61,7 +64,7 @@ class DynamicWarmerScheduler(Callback):
         new_val = self.get_value(
             rgetattr(pl_module, self.attribute),
             logs.get(self.monitor),
-            trainer.global_step,
+            count_batches(trainer) + 1,
         )
         rsetattr(pl_module, self.attribute, new_val)
         pl_module.log(f"warmer/{self.attribute}", new_val, on_step=True)
@@ -71,8 +74,8 @@ class DynamicWarmerScheduler(Callback):
             return monitor_val < self.threshold
         return monitor_val > self.threshold
 
-    def get_value(self, old_val, monitor_val, global_step):
-        if global_step < self.start_step:
+    def get_value(self, old_val, monitor_val, step):
+        if step < self.start_step:
             return 0
         if monitor_val is None:
             return old_val
@@ -128,7 +131,7 @@ class OutlierDetector(Callback):
         self,
         dirpath: str | Path,
         log_key: str,
-        start_log: int = 10000,
+        start_step: int = 10000,
         stats_momentum: float = 0.992,
         score_momentum: float = 0.5,
         sd_threshold: float = 4,
@@ -140,7 +143,7 @@ class OutlierDetector(Callback):
         self.dirpath = Path(dirpath)
         self.dirpath.mkdir(exist_ok=True, parents=True)
         self.log_key = log_key
-        self.start_log = start_log
+        self.start_step = start_step
         self.score_momentum = score_momentum
         self.stats_momentum = stats_momentum
         self.sd_threshold = sd_threshold
@@ -182,7 +185,7 @@ class OutlierDetector(Callback):
         for loss_name, loss in outputs.items():
             if len(loss.shape) == 0 or len(loss) == 1:
                 continue
-            if trainer.global_step > self.start_log:
+            if count_batches(trainer) >= self.start_step:
                 z_score = self.get_z_score(loss_name, loss)
                 self.log_outliers(loss_name, loss, z_score, batch)
             self.update_stats(loss_name, loss)

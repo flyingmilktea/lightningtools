@@ -9,6 +9,7 @@ import inspect
 import logging
 import os
 import re
+import secrets
 import sys
 import warnings
 from pathlib import Path
@@ -21,20 +22,23 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.utils import get_object, instantiate
 from lightning.pytorch.callbacks import Checkpoint, ModelCheckpoint
 from lightning.pytorch.loggers import CSVLogger
+from lightning.pytorch.utilities import rank_zero_only
 from lightning.pytorch.utilities.exceptions import MisconfigurationException
 from loguru import logger
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 from lightningtools import ReporterCallback
 from lightningtools._notes import add_note
 from lightningtools.data import DataModule
 from lightningtools.loading import (
-    CLIPPING_KEYS,
+    MANUAL_KEYS,
     MODULE_KEYS,
     build_module,
     ignore_pickled_optimizers,
     load_pretrained_module,
+    own_module_config,
 )
+from lightningtools.resuming import AUTO
 from lightningtools.stages import STAGE, drop_replaced_arguments
 
 # also save on errors and ctrl-c, which older versions of lightning cannot
@@ -42,6 +46,10 @@ CHECKPOINT_OPTIONS: dict[str, Any] = (
     {"save_on_exception": True}
     if "save_on_exception" in inspect.signature(ModelCheckpoint).parameters
     else {}
+)
+# hydra runs this before it writes to the output folder
+ASK_TO_RESUME = (
+    "+hydra.callbacks.ask_to_resume={_target_: lightningtools.resuming.AskToResume}"
 )
 TOP_LEVEL_KEYS = MODULE_KEYS | {
     "data",
@@ -58,6 +66,13 @@ TOP_LEVEL_KEYS = MODULE_KEYS | {
 def register_resolvers():
     if not OmegaConf.has_resolver("get_method"):
         OmegaConf.register_new_resolver("get_method", hydra.utils.get_method)
+    if not OmegaConf.has_resolver("run_name"):
+        OmegaConf.register_new_resolver("run_name", run_name)
+
+
+def run_name():
+    """${run_name:} in the config is the name of the output folder."""
+    return Path(HydraConfig.get().runtime.output_dir).name
 
 
 def adapt_override(argument):
@@ -100,8 +115,10 @@ def quiet_libraries():
     logging.getLogger("huggingface_hub").propagate = False
 
 
-def hydra_entry_point(run):
-    """Run with the config in ./configs, able to import python files in this folder."""
+def hydra_entry_point(run, overrides=()):
+    """Run with the config in ./configs, able to import python files in this folder.
+    overrides are added to those on the command line.
+    """
 
     @functools.wraps(run)
     def quiet_run(cfg):
@@ -113,7 +130,7 @@ def hydra_entry_point(run):
     @functools.wraps(run)
     def entry_point():
         register_resolvers()
-        sys.argv[1:] = adapt_overrides(sys.argv[1:])
+        sys.argv[1:] = [*adapt_overrides(sys.argv[1:]), *overrides]
         # same as python -m, which installed scripts do not do
         if str(Path.cwd()) not in sys.path and "" not in sys.path:
             sys.path.insert(0, str(Path.cwd()))
@@ -160,10 +177,7 @@ def check_names(cfg):
     """
     if "load_optimizer" in cfg:
         raise ValueError("`load_optimizer` in the config is now called `resume`.")
-    used = TOP_LEVEL_KEYS
-    if "model" in (cfg.get("lightning_module") or {}):
-        used = used - MODULE_KEYS  # split_module_config rejects those
-    unused = [str(key) for key in used if key not in cfg]
+    unused = [str(key) for key in TOP_LEVEL_KEYS if key not in cfg]
     for key in set(map(str, cfg)) - TOP_LEVEL_KEYS:
         if match := difflib.get_close_matches(key, unused, 1, cutoff=0.85):
             raise ValueError(
@@ -174,15 +188,19 @@ def check_names(cfg):
 
 def check_config(cfg):
     """List everything that is missing at once, before loading anything."""
-    module = cfg.get("lightning_module") or {}
     missing = []
+    own_config = own_module_config(cfg)
     # a subclass with arguments of its own may create its model from those
-    if cfg.get("model") is None and "model" not in module and len(module) < 2:
+    if cfg.get("model") is None and len(own_config) < 2:
         missing.append("`model`, a module or several by name")
     if cfg.get("data") is None:
         missing.append("`data`, with `train` and optionally `val`")
+    if cfg.get("resume") == AUTO:  # otherwise replaced before this
+        raise ValueError(f"resume={AUTO} does not work with --multirun.")
     if cfg.get("resume", False) and cfg.get("last_ckpt") is None:
-        missing.append("`last_ckpt`, the checkpoint to `resume` from")
+        missing.append(
+            "`last_ckpt`, the checkpoint to `resume` from, and the output folder has none"
+        )
     if missing:
         raise ValueError(f"the config has no {', and no '.join(missing)}.")
 
@@ -219,33 +237,71 @@ def build_data(cfg):
     return DataModule(**options)
 
 
+def keep_metrics(folder):
+    """CSVLogger deletes the metrics from before resuming in the same folder."""
+    if (metrics := folder / "metrics.csv").exists():
+        number = 1
+        while (path := folder / f"metrics-v{number}.csv").exists():
+            number += 1
+        metrics.rename(path)
+
+
+def continue_wandb_run(config, folder, resume):
+    """Log to the same run of wandb after resuming in the same output folder, by keeping its
+    id there. Only if there is a single WandbLogger, without settings that pick a run.
+    """
+    loggers = config.get("logger")
+    found = [
+        item
+        for item in (loggers if OmegaConf.is_list(loggers) else [loggers])
+        if OmegaConf.is_dict(item)
+        and str(item.get("_target_")).endswith(".WandbLogger")
+    ]
+    if len(found) != 1:
+        return
+    with open_dict(found[0]):
+        found[0].setdefault("save_dir", str(folder))
+        if {"id", "version", "experiment"} & set(found[0]):
+            return
+        if getattr(
+            rank_zero_only, "rank", 0
+        ):  # only the first process logs, and keeps the id
+            return
+        path = folder / "wandb_id"
+        if not (resume and path.exists()):
+            path.write_text(secrets.token_hex(4))
+        found[0].id = path.read_text().strip()
+
+
 def build_trainer(cfg):
     """Without a _target_, results go to the output folder of hydra by default.
 
-    Gradients are clipped by the module instead, see split_module_config.
+    Gradients are clipped and accumulated by the module instead, see split_module_config.
     """
     config = cfg.get("trainer") or OmegaConf.create()
     if config.get("gradient_clip_algorithm") not in (None, "norm"):
         raise ValueError("gradient_clip_algorithm of the trainer can only be `norm`.")
     if "_target_" in config:
         # Trainer mutates its callbacks list, which hydra>=1.4 passes read-only
-        clipping: Any = {key: None for key in CLIPPING_KEYS if key in config}
-        return instantiate(config, _convert_="partial", **clipping)
+        manual: Any = {k: v for k, v in MANUAL_KEYS.items() if k in config}
+        return instantiate(config, _convert_="partial", **manual)
     path = HydraConfig.get().runtime.output_dir
+    continue_wandb_run(config, Path(path), cfg.get("resume"))
     options = instantiate(config, _convert_="all")
-    for key in CLIPPING_KEYS:
+    for key in MANUAL_KEYS:
         options.pop(key, None)
     callbacks = list(options.pop("callbacks", None) or [])
     if options.get("enable_checkpointing", True) and not any(
         isinstance(callback, Checkpoint) for callback in callbacks
     ):
         callbacks.append(ModelCheckpoint(path, "last", **CHECKPOINT_OPTIONS))
-    options.setdefault("logger", CSVLogger(path, name=None, version=""))
+    if "logger" not in options:
+        keep_metrics(Path(path))
+        options["logger"] = CSVLogger(path, name=None, version="")
     return L.Trainer(**({"default_root_dir": path} | options), callbacks=callbacks)
 
 
-@hydra_entry_point
-def main(cfg: DictConfig):
+def train(cfg: DictConfig):
     os.chdir(hydra.utils.get_original_cwd())
     check_config(cfg)
     L.seed_everything(cfg.get("seed", 42), workers=True)
@@ -276,6 +332,9 @@ def main(cfg: DictConfig):
         trainer.fit(lightning_module, dm)
     if path := getattr(trainer.checkpoint_callback, "best_model_path", None):
         logger.info(f"checkpoint: {path}")
+
+
+main = hydra_entry_point(train, [ASK_TO_RESUME])
 
 
 if __name__ == "__main__":

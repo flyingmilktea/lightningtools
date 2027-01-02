@@ -69,8 +69,8 @@ things that are missing or are not what you meant:
 ```
 
 Each run writes to a new folder, `outputs/<date>/<time>`: metrics in `metrics.csv`, the
-checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `valid/`, or
-with `train_` and the name of the optimizer, which is `main` if there is only one.
+checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `train/` or
+`valid/`.
 
 The random seed is 42, unless you set `seed`.
 
@@ -85,6 +85,7 @@ The random seed is 42, unless you set `seed`.
 | `loss = a + 0.1 * b` | An entry in `loss` for each, with `scale: 0.1` |
 | `optimizer.step()`, `loss.backward()` | `optimizer` |
 | `clip_grad_norm_(parameters, 1.0)` | `gradient_clip_val: 1.0` in `trainer` |
+| `(loss / 4).backward()`, and a step every 4 batches | `accumulate_grad_batches: 4` in `trainer` |
 | `scheduler.step()` after each batch | `scheduler` and `scheduler_interval: step` |
 | `scheduler.step()` after each epoch | `scheduler` and `scheduler_interval: epoch` |
 | Accuracy in the validation loop | `metrics` |
@@ -96,6 +97,7 @@ The random seed is 42, unless you set `seed`.
 lightning_trainer trainer.max_epochs=5 optimizer.lr=0.01                 # change any setting
 lightning_trainer last_ckpt=path/to/last.ckpt resume=true \
     trainer.max_epochs=10                                                # resume, up to epoch 10 in total
+lightning_trainer hydra.run.dir=runs/baseline                            # name a run, asks to resume it next time
 lightning_trainer stage=finetune last_ckpt=path/to/last.ckpt             # fine-tune in a stage
 lightning_export last_ckpt=path/to/last.ckpt export.dir=deploy           # export
 ```
@@ -123,9 +125,9 @@ logits = pipeline(image=images)["logits"]
 
 | Page | What it covers |
 | --- | --- |
-| [Config](docs/config.md) | Pipelines, several optimizers, stages, and passing functions |
-| [Data](docs/data.md) | Kinds of datasets, naming values, transforms, and samples that fail to load |
-| [Training](docs/training.md) | Console output, resuming, checkpoint paths, averaged weights, `torch.compile` |
+| [Config](docs/config.md) | Models, pipelines, losses, several optimizers, stages, and passing functions |
+| [Data](docs/data.md) | Kinds of datasets, preparing samples, and skipping them |
+| [Training](docs/training.md) | Naming and resuming runs, checkpoints, logs, and optimization |
 | [Deployment](docs/deployment.md) | Exporting, samplers, and averaging checkpoints |
 | [Extending](docs/extending.md) | Your own `LightningModule`, and logging from model code |
 

@@ -12,19 +12,25 @@ from loguru import logger
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
-from lightningtools._notes import add_note
-from lightningtools.config import expand_shortcuts, make_plan
+from lightningtools.config import expand_shortcuts, get_members, make_plan
 from lightningtools.flops import CountFlops
+from lightningtools.optimizing import (
+    accumulate,
+    make_optimizers,
+    step_accumulated,
+    step_lr_schedulers,
+    step_plateau_schedulers,
+    step_remaining,
+)
 from lightningtools.pipeline import (
     TOTAL,
+    LossSet,
     OverwriteWarnings,
     Pipeline,
     check_batch,
 )
 from lightningtools.progress import ConsoleResults
-from lightningtools.utils import detach_any
-
-DEFAULT_MONITOR = "valid/loss"
+from lightningtools.utils import count_batches, detach_any
 
 
 class BaseLightningModule(L.LightningModule):
@@ -45,13 +51,15 @@ class BaseLightningModule(L.LightningModule):
         scheduler_monitor: str | None = None,
         optimizers: Mapping[str, Any] | None = None,
         gradient_clip_val: float | None = None,
-        same_batch: bool = False,
+        accumulate_grad_batches: int = 1,
+        same_batch: bool = True,
         raise_eval_errors: bool = False,
         print_results: bool = False,
         compile: bool | Iterable[str] | Mapping[str, Any] = False,
     ):
         """
-        model is a module, or a dict of modules by name.
+        model is a module, or a dict of modules by name. Instead of a module, it can be a
+        dict with modules and methods that use them.
 
         pipeline has the nodes of training in order, each with module (or fn for a plain
         function), inputs and output. A single module only needs inputs and output.
@@ -64,10 +72,15 @@ class BaseLightningModule(L.LightningModule):
         ReduceLROnPlateau follows scheduler_monitor instead, by default valid/loss.
 
         optimizers replaces pipeline, loss, optimizer and scheduler when there are
-        several, with one of each by name. They take turns on batches, or all run on
-        every batch with same_batch. Validation uses the first one.
+        several, with one of each by name. All of them run on every batch, or take turns
+        on batches if same_batch is false. Validation uses the first one.
 
-        gradient_clip_val limits the norm of gradients, for each optimizer.
+        gradient_clip_val limits the norm of gradients, for each optimizer. Those in
+        optimizers can have one of their own. The norm before that is always logged.
+
+        accumulate_grad_batches is the number of batches to average gradients over before
+        each step of an optimizer, counted for each optimizer. The last step of an epoch
+        can have fewer.
 
         raise_eval_errors stops training when inference or log_eval fails in validation,
         instead of only logging the error.
@@ -78,7 +91,7 @@ class BaseLightningModule(L.LightningModule):
         otherwise a list of names, or a dict from names to arguments of torch.compile.
         """
         super().__init__()
-        modules, optimizers, inference = expand_shortcuts(
+        entries, optimizers, inference = expand_shortcuts(
             model,
             single={
                 "pipeline": pipeline,
@@ -92,10 +105,25 @@ class BaseLightningModule(L.LightningModule):
             optimizers=optimizers,
             inference=inference,
         )
-        plan = make_plan(modules, optimizers, inference, metrics)
+        plan = make_plan(entries, optimizers, inference, metrics)
 
         self.automatic_optimization = False
         self.gradient_clip_val = gradient_clip_val
+        if not isinstance(accumulate_grad_batches, int) or accumulate_grad_batches < 1:
+            raise ValueError(
+                "accumulate_grad_batches is a number of batches from 1, not "
+                f"`{accumulate_grad_batches}`."
+            )
+        if accumulate_grad_batches > 1 and same_batch and has_repeats(plan.order):
+            raise ValueError(
+                "accumulate_grad_batches does not work with `repeat`, since that would add "
+                "up gradients of the same batch. Remove one of them, or set "
+                "`same_batch: false` to repeat on different batches."
+            )
+        self.accumulate_grad_batches = accumulate_grad_batches
+        # gradients by name of optimizer, between two steps. Not left in the parameters,
+        # where the losses of other optimizers would add to them
+        self.accumulated: dict[str, list[torch.Tensor | None]] = {}
         self.same_batch = same_batch
         self.raise_eval_errors = raise_eval_errors
         self.print_results = print_results
@@ -109,6 +137,8 @@ class BaseLightningModule(L.LightningModule):
         self.warnings = OverwriteWarnings()
         # names of metrics that ReduceLROnPlateau follows, for those stepped here
         self.scheduler_monitors: dict[ReduceLROnPlateau, str] = {}
+        self.model_entries = plan.model
+        self.model_members = get_members(plan)
         self.module_names = list(plan.modules)
         for name, module in plan.modules.items():
             if hasattr(BaseLightningModule, name) or name in vars(self):
@@ -127,17 +157,33 @@ class BaseLightningModule(L.LightningModule):
     def find_compiled(self, names: Any) -> dict[str, dict[str, Any]]:
         """Arguments of torch.compile for each module to compile."""
         if isinstance(names, bool) or names is None:
-            names = self.module_names if names else []
+            names = self.model_members if names else []
+            return {k: {} for name in names for k in self.model_members[name]}
         elif isinstance(names, str):
             names = [names]
-        if unknown := sorted(set(names) - set(self.module_names)):
+        if unknown := sorted(set(names) - set(self.model_members)):
             raise ValueError(
-                f"{unknown} in compile are not modules, pick from {self.module_names}."
+                f"{unknown} in compile are not in `model`, pick from {[*self.model_members]}."
             )
         options = names if isinstance(names, Mapping) else {}
-        return {name: dict(options.get(name) or {}) for name in names}
+        return {
+            k: dict(options.get(name) or {})
+            for name in names
+            for k in self.model_members[name]
+        }
 
     def on_fit_start(self):
+        self.accumulated = {}
+        if (
+            self.accumulate_grad_batches > 1
+            and len(set(self.optimizer_order)) > 1
+            and self.trainer.precision == "16-mixed"
+        ):
+            raise ValueError(
+                "accumulate_grad_batches does not work with 16-mixed and several "
+                "optimizers, since a step of one changes the loss scale of the others. "
+                "Use bf16-mixed."
+            )
         # not earlier, since compiled modules can neither be exported nor copied
         for name, options in self.compile_options.items():
             # in place, which keeps the names of weights
@@ -155,9 +201,12 @@ class BaseLightningModule(L.LightningModule):
             )
         return self.inference_pipeline
 
+    def count_batches(self) -> int:
+        return 0 if self._trainer is None else count_batches(self.trainer)
+
     def forward(self, batch: Mapping[str, Any]) -> dict[str, Any]:
         check_batch(batch)
-        return self.get_inference_pipeline()(**batch, step=self.global_step)
+        return self.get_inference_pipeline()(**batch, step=self.count_batches())
 
     def compute_loss(
         self,
@@ -169,13 +218,21 @@ class BaseLightningModule(L.LightningModule):
         with their total as loss, and what to log. None if there is nothing to train on.
         """
         check_batch(batch)
+        losses: Any = self.losses[name]
+        # subclasses can replace it with a function
+        if (
+            optimizer_idx is not None
+            and isinstance(losses, LossSet)
+            and not losses.active(self.count_batches(), is_training=True)
+        ):
+            return None  # the pipeline would run for nothing
         pipeline: Any = self.pipelines[name]
         model_output = pipeline(
-            **batch, optimizer_idx=optimizer_idx, step=self.global_step
+            **batch, optimizer_idx=optimizer_idx, step=self.count_batches()
         )
         values = batch | model_output
-        context = {"step": self.global_step, "skipped": pipeline.skipped}
-        loss_dict = self.losses[name](**values, **context)
+        context = {"step": self.count_batches(), "skipped": pipeline.skipped}
+        loss_dict = losses(**values, **context, optimizer_idx=optimizer_idx)
         if len(loss_dict) == 0:
             return None
         total = sum(map(torch.mean, loss_dict.values()))
@@ -190,6 +247,12 @@ class BaseLightningModule(L.LightningModule):
         return model_output, loss_dict, {k: mean(v) for k, v in logs.items()}
 
     def training_step(self, batch, batch_idx):
+        result = self.train_on(batch, batch_idx)
+        if self.accumulated and self.trainer.is_last_batch:
+            step_remaining(self, batch_idx)
+        return result
+
+    def train_on(self, batch, batch_idx):
         order = self.optimizer_order
         if not self.same_batch:
             return self.optimizer_step_on(batch, batch_idx, batch_idx % len(order))
@@ -220,7 +283,22 @@ class BaseLightningModule(L.LightningModule):
             return losses
         return {f"{optimizer_name}/{k}": v for k, v in losses.items()}
 
+    def log_section(self, optimizer_name: str) -> str:
+        """In front of the names of its values, so that wandb groups them."""
+        is_only_one = len(set(self.optimizer_order)) == 1
+        return "train" if is_only_one else f"train_{optimizer_name}"
+
     def optimizer_step_on(
+        self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
+    ) -> dict[str, Any] | None:
+        result = self.backward_on(batch, batch_idx, optimizer_idx)
+        # also when this batch had nothing to train on, the ones before it could
+        turn = self.count_turns(batch_idx, optimizer_idx)
+        if (turn + 1) % self.accumulate_grad_batches == 0:
+            step_accumulated(self, batch_idx, optimizer_idx, turn)
+        return result
+
+    def backward_on(
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
         optimizer_name = self.optimizer_order[int(optimizer_idx)]
@@ -234,19 +312,17 @@ class BaseLightningModule(L.LightningModule):
             opt = self.get_optimizer(optimizer_idx)
             if opt is None:
                 # configure_optimizers returned None, to update weights in backward hooks
+                if self.accumulate_grad_batches > 1:
+                    raise ValueError(
+                        "accumulate_grad_batches needs an optimizer, but "
+                        "configure_optimizers returned None."
+                    )
                 self.manual_backward(total_loss)
             else:
-                opt.zero_grad()
-                self.manual_backward(total_loss)
-                self.clipped_step(opt)
-                # free the memory until the next backward
-                opt.zero_grad()
-                self.step_lr_schedulers(
-                    "step", self.count_turns(batch_idx, optimizer_idx), opt.optimizer
-                )
+                accumulate(self, opt, optimizer_name, total_loss, batch_idx)
 
         reporter.report_dict(
-            {f"train_{optimizer_name}/{k}": v for k, v in logs.items()}
+            {f"{self.log_section(optimizer_name)}/{k}": v for k, v in logs.items()}
         )
         return {
             "loss_dict": self.name_losses(optimizer_name, detach_any(loss_dict)),
@@ -254,30 +330,9 @@ class BaseLightningModule(L.LightningModule):
             TOTAL: total_loss.detach(),
         }
 
-    def clipped_step(self, opt: Any) -> None:
-        if not self.gradient_clip_val:
-            opt.step()
-            return
-        hook = self.on_before_optimizer_step
-        own_hook = vars(self).get("on_before_optimizer_step")  # not of the class
-
-        def hook_and_clip(optimizer):
-            hook(optimizer)
-            self.clip_gradients(
-                optimizer,
-                gradient_clip_val=self.gradient_clip_val,
-                gradient_clip_algorithm="norm",
-            )
-
-        # not before opt.step(), where gradients are still scaled up with 16-mixed. Not in a
-        # method either, since subclasses that override the hook would turn off clipping
-        self.on_before_optimizer_step: Any = hook_and_clip
-        try:
-            opt.step()
-        finally:
-            del self.on_before_optimizer_step
-            if own_hook is not None:
-                self.on_before_optimizer_step = own_hook
+    def clip_val_of(self, name: str) -> float | None:
+        own = self.optimizer_configs[name].gradient_clip_val
+        return self.gradient_clip_val if own is None else own
 
     def get_optimizer(self, optimizer_idx: int) -> Any:
         optimizers = self.optimizers()
@@ -306,79 +361,15 @@ class BaseLightningModule(L.LightningModule):
                 f"no optimizer is set for {missing}. Set it in the config or override "
                 "configure_optimizers."
             )
-        result: list[Any] = []
-        for name, config in configs.items():
-            params = [p for p in self.param_groups[name] if p.requires_grad]
-            optimizer = call_factory(config.optimizer, params)
-            result.append({"optimizer": optimizer})
-            if config.scheduler is not None:
-                scheduler = call_factory(config.scheduler, optimizer)
-                if isinstance(scheduler, ReduceLROnPlateau):
-                    monitor = config.scheduler_monitor or DEFAULT_MONITOR
-                    self.scheduler_monitors[scheduler] = monitor
-                elif config.scheduler_monitor is not None:
-                    raise ValueError("scheduler_monitor is only for ReduceLROnPlateau.")
-                elif config.scheduler_interval is None:
-                    raise ValueError(
-                        f"set scheduler_interval next to the scheduler of {name}. `step` "
-                        "updates the learning rate after each training step, as most "
-                        "warmups need, and `epoch` after each epoch."
-                    )
-                result[-1]["lr_scheduler"] = {
-                    "scheduler": scheduler,
-                    "interval": config.scheduler_interval or "epoch",
-                }
-        return result
+        return make_optimizers(configs, self.param_groups, self.scheduler_monitors)
 
     def on_train_epoch_end(self):
-        self.step_lr_schedulers("epoch", self.current_epoch)
-        self.step_plateau_schedulers(after_validation=False)
+        step_lr_schedulers(self, "epoch", self.current_epoch)
+        step_plateau_schedulers(self, after_validation=False)
 
     def on_validation_end(self):
         if self.trainer.state.fn == "fit" and not self.trainer.sanity_checking:
-            self.step_plateau_schedulers(after_validation=True)
-
-    def step_plateau_schedulers(self, after_validation: bool) -> None:
-        """Whenever the metric they follow has a new value. Lightning discards the monitor
-        set in configure_optimizers, so subclasses that override it either add the scheduler
-        to scheduler_monitors or step it themselves.
-        """
-        metrics = self.trainer.callback_metrics
-        for config in self.trainer.lr_scheduler_configs:
-            scheduler: Any = config.scheduler
-            monitor = self.scheduler_monitors.get(scheduler)
-            if monitor is None:
-                continue
-            is_trained_on = monitor.startswith("train_")
-            if after_validation != (
-                self.trainer.enable_validation and not is_trained_on
-            ):
-                continue
-            if monitor in metrics:
-                self.lr_scheduler_step(scheduler, metrics[monitor])
-            elif metrics:
-                raise ValueError(
-                    f"ReduceLROnPlateau follows {monitor}, which is not one of "
-                    f"{sorted(metrics)}. Set scheduler_monitor."
-                )
-
-    def step_lr_schedulers(
-        self,
-        interval: str,
-        current_idx: int,
-        optimizer: torch.optim.Optimizer | None = None,
-    ) -> None:
-        """Lightning leaves schedulers to the user under manual optimization.
-        Follows the interval and frequency set in configure_optimizers.
-        """
-        for config in self.trainer.lr_scheduler_configs:
-            if config.interval != interval or (current_idx + 1) % config.frequency:
-                continue
-            if optimizer is not None and config.scheduler.optimizer is not optimizer:
-                continue
-            if isinstance(config.scheduler, ReduceLROnPlateau):
-                continue
-            self.lr_scheduler_step(config.scheduler, None)
+            step_plateau_schedulers(self, after_validation=True)
 
     def validation_step(self, batch, batch_idx):
         result = self.compute_loss(self.optimizer_order[0], batch)
@@ -437,17 +428,8 @@ class BaseLightningModule(L.LightningModule):
         return f"loss_{order[batch_idx % len(order)]}"
 
 
-def call_factory(factory: Callable[..., Any], argument: Any) -> Any:
-    try:
-        return factory(argument)
-    except Exception as error:
-        if "'str' object is not callable" in str(error):
-            add_note(
-                error,
-                "The config passes the name of a function as text. To pass the function, "
-                "use {_target_: my_project.function, _partial_: true}.",
-            )
-        raise
+def has_repeats(order: list[str]) -> bool:
+    return len(order) != len(set(order))
 
 
 def first_sample(batch: Any) -> Any:

@@ -60,9 +60,11 @@ def describe_loss(loss: Loss) -> str:
     text = describe_call(loss.call)
     if loss.scale != 1:
         text += f" × {loss.scale:g}"
+    notes = ["train only"] if loss.train_only else []
+    notes += ["validation only"] if loss.val_only else []
     if loss.start_step > 0:
-        text += f"  (from step {loss.start_step})"
-    return text
+        notes.append(f"from step {loss.start_step}")
+    return f"{text}  ({', '.join(notes)})" if notes else text
 
 
 def describe_parts(owner: Any, parts: str, describe: Callable[[Any], str]) -> list[str]:
@@ -109,6 +111,14 @@ def describe_optimizers(module: Any, trainer: Any) -> Rows:
     return rows or [("optimizer", [])]
 
 
+def describe_clipping(module: Any, names: list[str]) -> list[str]:
+    limits = {name: module.clip_val_of(name) for name in names}
+    texts = {k: f"gradient norm {v:g}" if v else "none" for k, v in limits.items()}
+    if len(set(texts.values())) > 1:
+        return [f"{name}: {text}" for name, text in texts.items()]
+    return [text for text in set(texts.values()) if text != "none"]
+
+
 def describe_run(module: Any, trainer: Any) -> Rows:
     """Rows with a title and lines, for a BaseLightningModule that is about to train."""
     order = module.optimizer_order
@@ -127,8 +137,9 @@ def describe_run(module: Any, trainer: Any) -> Rows:
         rows.append(("turns", [f"{', '.join(order)}, {turns}"]))
     rows.append(("metrics", describe_parts(module.metrics, "metrics", describe_call)))
     rows += describe_optimizers(module, trainer)
-    clipping = module.gradient_clip_val
-    rows.append(("clipping", [f"gradient norm {clipping:g}"] if clipping else []))
+    rows.append(("clipping", describe_clipping(module, names)))
+    if (batches := module.accumulate_grad_batches) > 1:
+        rows.append(("accumulation", [f"{batches} batches for each step"]))
     inference = module.inference_pipeline
     if inference is None:
         rows.append(("export", ["not possible until `inference` is set"]))

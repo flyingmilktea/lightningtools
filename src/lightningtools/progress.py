@@ -8,6 +8,10 @@ from lightning.pytorch.callbacks import Callback, ModelSummary
 from loguru import logger
 
 from lightningtools.summary import print_run
+from lightningtools.utils import count_batches
+
+# names of values in training start with one of these, see log_section of the module
+TRAIN_SECTIONS = ("train/", "train_")
 
 
 class ConsoleResults(Callback):
@@ -68,7 +72,7 @@ class ConsoleResults(Callback):
 
     def on_train_epoch_end(self, trainer, pl_module):
         if not trainer.enable_validation:
-            self.show(trainer, pl_module, "train_")
+            self.show(trainer, pl_module, TRAIN_SECTIONS)
 
     def show(self, trainer, pl_module, prefix):
         metrics = {
@@ -80,7 +84,7 @@ class ConsoleResults(Callback):
             return
         results = ", ".join(f"{k} {float(v):.4g}" for k, v in metrics.items())
         message = (
-            f"epoch {trainer.current_epoch}, step {trainer.global_step}: {results}"
+            f"epoch {trainer.current_epoch}, step {count_batches(trainer)}: {results}"
         )
         self.write(message, pl_module)
 

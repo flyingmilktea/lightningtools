@@ -17,7 +17,7 @@ def test_delayed_media_is_logged(fit):
     names = [name for _, name in trainer.logger.media]
     # 20 steps with log_every_n_steps=10, and only the first validation batch
     assert names.count("delayed_g") == 2
-    assert names.count("val_delayed_g") == 1
+    assert names.count("valid/delayed_g") == 1
 
 
 def test_media_is_logged_for_every_optimizer(fit):
@@ -84,7 +84,7 @@ def test_validate_reports_without_fit():
     trainer.validate(ToyModule(), make_loader(), verbose=False)
 
     assert "valid/loss" in trainer.callback_metrics
-    assert [name for _, name in trainer.logger.media].count("val_direct_g") == 1
+    assert [name for _, name in trainer.logger.media].count("valid/direct_g") == 1
 
 
 def test_test_loop_reports():
@@ -93,7 +93,7 @@ def test_test_loop_reports():
     trainer.test(PlainLightningModule(), make_loader(), verbose=False)
 
     assert "test_loss" in trainer.callback_metrics
-    assert [name for _, name in trainer.logger.media] == ["test_direct"]
+    assert [name for _, name in trainer.logger.media] == ["test/direct"]
 
 
 def test_run_ends_when_training_fails(fit):
@@ -161,7 +161,7 @@ def test_plain_pytorch_loop():
                     reducer={"values": lambda old, new: old + new},
                 )
         for value in (1.0, 3.0):
-            run.set_step(step, split="val")
+            run.set_step(step, split="valid")
             reporter.report("loss", value)
             reporter.report("total", tag="sum", values=[value])
     reporter.report("loss", 0)
@@ -169,9 +169,9 @@ def test_plain_pytorch_loop():
     assert writer.scalars == [
         (0, {"loss": 0.0}),
         (2, {"loss": 2.0}),
-        (3, {"val_loss": 2.0}),
+        (3, {"valid/loss": 2.0}),
     ]
-    assert writer.media == [(0, "total", 3), (2, "total", 3), (3, "val_total", 1.0)]
+    assert writer.media == [(0, "total", 3), (2, "total", 3), (3, "valid/total", 1.0)]
 
 
 def test_media_without_registered_function_is_explained():
@@ -234,13 +234,16 @@ def test_values_of_training_and_validation_have_different_names(fit):
             reporter.report("value", 1.0)
             reporter.report("valid/own", 1.0)
             reporter.report("valid_frames", 1.0)
+            reporter.report("attention/entropy", 1.0)
+            reporter.report("val_own", 1.0)
             reporter.report("own", tag="media", value=1)
             return super().compute_loss(*args, **kwargs)
 
     trainer = fit(ReportingModule(), val=True)
 
     names = set(trainer.callback_metrics)
-    assert {"value", "val_value", "valid/own", "valid/loss"} <= names
-    assert {"valid_frames", "val_valid_frames"} <= names
-    assert not any(name.startswith("val_valid/") for name in names)
-    assert {"own", "val_own"} <= trainer.logger.media_names
+    assert {"value", "valid/value", "valid/own", "valid/loss", "val_own"} <= names
+    assert {"valid_frames", "valid/valid_frames"} <= names
+    assert {"attention/entropy", "valid_attention/entropy"} <= names
+    assert all(name.count("/") <= 1 for name in names)
+    assert {"own", "valid/own"} <= trainer.logger.media_names

@@ -162,7 +162,7 @@ def test_unknown_argument_in_inputs():
 
 
 def test_output_of_a_function_that_already_names_it():
-    with pytest.raises(ValueError, match="augment already returns a dict with `x`"):
+    with pytest.raises(TypeError, match="augment already returns a dict with `x`"):
         BoundCall("augment", lambda x: {"x": x}, output="x")(x=1)
 
     # a dict can still be passed on as one value
@@ -182,3 +182,18 @@ def test_unused_input_of_sampler_is_reported_once(messages):
 
     assert len(messages) == 1
     assert "does not get `mask` of the batch" in messages[0]
+
+
+def scaled(x, factor=1, **others):
+    return {"y": x * factor, "others": sorted(others)}
+
+
+def test_preset_arguments_are_not_replaced_by_values():
+    preset = partial(partial(scaled, factor=2))
+    assert BoundCall("fn", preset)(x=1, factor=100, z=0) == {"y": 2, "others": ["z"]}
+    assert not BoundCall("fn", partial(torch.add, alpha=2), {"input": "x"}).reads(
+        "alpha"
+    )
+    # unless the config asks for it
+    call = BoundCall("fn", preset, inputs={"x": "x", "factor": "f"})
+    assert call(x=1, f=3)["y"] == 3

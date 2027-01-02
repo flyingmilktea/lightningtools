@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from functools import partial
 from typing import Any
 
 import lightning as L
@@ -10,6 +11,7 @@ from loguru import logger
 from omegaconf import ListConfig
 from torch.utils.data import DataLoader, IterableDataset, default_collate
 
+from lightningtools.data.nodes import NodeDataset, make_data_node, plain_partial
 from lightningtools.data.skipping import (
     SkippingCollate,
     SkippingDataset,
@@ -28,7 +30,7 @@ class Collate:
         collate_fn: Callable[[list[Any]], Any] | None = None,
         transform: Callable[[Any], Any] | None = None,
     ):
-        self.collate_fn = collate_fn or default_collate
+        self.collate_fn = plain_partial(collate_fn or default_collate)
         self.transform = transform
 
     def __call__(self, samples: list[Any]) -> Any:
@@ -101,11 +103,54 @@ def is_huggingface(dataset: Any, *names: str) -> bool:
     )
 
 
+def has_index(dataset: Any) -> bool:
+    return not (
+        isinstance(dataset, (DataLoader, IterableDataset))
+        or hasattr(dataset, "iter_torch_batches")
+        or is_huggingface(dataset, "IterableDataset")
+    )
+
+
+def with_tensors(dataset: Any) -> Any:
+    """Images of hugging face datasets are PIL objects otherwise, which cannot be batched."""
+    if is_huggingface(dataset, "Dataset") and dataset.format["type"] is None:
+        return dataset.with_format("torch")
+    return dataset
+
+
+def prepare(
+    dataset: Any,
+    nodes: Iterable[Mapping[str, Any]],
+    keep: str | Iterable[str] | None = None,
+    names: str | Iterable[str] | None = None,
+) -> NodeDataset:
+    """A dataset that runs nodes on each sample of another one, to mix datasets that have to
+    be loaded in different ways. The options are those of DataModule.
+    """
+    if not has_index(dataset):
+        raise ValueError(
+            "prepare does not work with streaming datasets, ray datasets or a DataLoader, "
+            f"got {type(dataset).__name__}."
+        )
+    calls = [make_data_node(item) for item in nodes]
+    if any(train_only for _, train_only in calls):
+        raise ValueError(
+            "train_only does not work in `prepare`, which does not know what the dataset is "
+            "for. Leave the node out of the one for `val`, or add it to `nodes` of `data`."
+        )
+    keep = [keep] if isinstance(keep, str) else keep
+    name_values = None if names is None else NameValues(names)
+    return NodeDataset(
+        with_tensors(dataset), [call for call, _ in calls], keep, name_values
+    )
+
+
 def make_loader(
     dataset: Any,
     *,
     train: bool = False,
     transform: Callable[[Any], Any] | None = None,
+    add_nodes: Callable[[Any], NodeDataset] | None = None,
     get_epoch: Callable[[], int] | None = None,
     rank: int = 0,
     world_size: int = 1,
@@ -116,17 +161,18 @@ def make_loader(
     options are arguments of DataLoader, or of iter_torch_batches for ray datasets.
     Streaming datasets also take shuffle_buffer, the number of samples to shuffle among.
     Datasets with an index also take skip_errors, the number of samples that may fail to
-    load before it is an error.
+    load before it is an error. add_nodes wraps them, to run nodes on each sample.
     """
-    can_skip = not (
-        isinstance(dataset, (DataLoader, IterableDataset))
-        or hasattr(dataset, "iter_torch_batches")
-        or is_huggingface(dataset, "IterableDataset")
-    )
-    skip_errors = options.pop("skip_errors", SKIP_ERRORS if can_skip else 0)
+    indexed = has_index(dataset)
+    skip_errors = options.pop("skip_errors", SKIP_ERRORS if indexed else 0)
     if skip_errors is True:
         skip_errors = SKIP_ERRORS
-    if skip_errors and not can_skip:
+    if add_nodes is not None and not indexed:
+        raise ValueError(
+            "nodes and keep do not work with streaming datasets, ray datasets or a finished "
+            f"DataLoader, got {type(dataset).__name__}. Use `transform`, which gets a batch."
+        )
+    if skip_errors and not indexed:
         raise ValueError(
             "skip_errors does not work with streaming datasets, ray datasets or a finished "
             f"DataLoader, got {type(dataset).__name__}. Use train_dataloader or "
@@ -145,11 +191,8 @@ def make_loader(
         raise ValueError(f"pick one split of the dataset out of {list(dataset)}.")
 
     streaming = isinstance(dataset, IterableDataset)
-    if is_huggingface(dataset, "Dataset"):
-        if dataset.format["type"] is None:
-            # images are PIL objects otherwise, which cannot be batched
-            dataset = dataset.with_format("torch")
-    elif is_huggingface(dataset, "IterableDataset"):
+    dataset = with_tensors(dataset)
+    if is_huggingface(dataset, "IterableDataset"):
         streaming = True
         if dataset._formatting is None:
             dataset = dataset.with_format("torch")
@@ -163,6 +206,8 @@ def make_loader(
 
             dataset = split_dataset_by_node(dataset, rank=rank, world_size=world_size)
 
+    if add_nodes is not None:
+        dataset = add_nodes(dataset)
     options["collate_fn"] = Collate(options.get("collate_fn"), transform)
     if streaming:
         loader = StreamingLoader(dataset, **options)
@@ -170,23 +215,29 @@ def make_loader(
         return loader
     if options.get("sampler") is None and options.get("batch_sampler") is None:
         options.setdefault("shuffle", train)
-    if not skip_errors:
-        return DataLoader(dataset, **options)
     options["collate_fn"] = SkippingCollate(options["collate_fn"])
-    return SkippingLoader(SkippingDataset(dataset, skip_errors), **options)
+    return SkippingLoader(SkippingDataset(dataset, skip_errors or 0), **options)
+
+
+def is_rows(dataset: Any) -> bool:
+    """Whether a list is one dataset, instead of one for each training phase."""
+    return len(dataset) > 0 and isinstance(dataset[0], Mapping)
 
 
 class DataModule(L.LightningDataModule):
     """
-    train and val are Hugging Face datasets (also streaming), PyTorch datasets, ray
-    datasets or a finished DataLoader. Training data is shuffled, unless there is a sampler
+    train and val are Hugging Face datasets (also streaming), PyTorch datasets, lists of
+    dicts, ray datasets or a finished DataLoader. Training data is shuffled, unless there is a sampler
     or batch_sampler. For ray, set local_shuffle_buffer_size.
 
-    names is for datasets that return tuples, with a name for each value. transform is
-    applied to each batch, after names.
+    names is for datasets that return tuples, with a name for each value. nodes is a list of
+    functions to run on each sample, with the same options as nodes of a pipeline: fn, inputs,
+    output and train_only. keep has the names of values that go into the batch. transform is
+    applied to each batch, after all of these. nodes and keep need a dataset with an index.
 
     Up to skip_errors samples that fail to load are skipped with a warning, 100 by default.
-    0 turns it off. Not for streaming and ray datasets, where any error stops the run.
+    0 turns it off. Those that raise SkipSample are always skipped, without a limit. Not for
+    streaming and ray datasets, where any error stops the run.
 
     Other arguments such as batch_size are passed on to the loader. train_dataloader and
     val_dataloader are for arguments that differ between the two.
@@ -204,17 +255,27 @@ class DataModule(L.LightningDataModule):
         train_dataloader: Mapping[str, Any] | None = None,
         val_dataloader: Mapping[str, Any] | None = None,
         names: str | Iterable[str] | None = None,
+        nodes: Iterable[Mapping[str, Any]] | None = None,
+        keep: Iterable[str] | None = None,
         transform: Callable[[Any], Any] | None = None,
         **options: Any,
     ):
         super().__init__()
-        if isinstance(train, (list, tuple, ListConfig)):
+        if isinstance(train, (list, tuple, ListConfig)) and not is_rows(train):
             self.train_datasets = list(train)
         else:
             self.train_datasets = [train]
         self.train_dataset = self.train_datasets[0]
         self.val_dataset = val
-        self.transform = transform if names is None else NameValues(names, transform)
+        self.nodes = [make_data_node(item) for item in nodes or ()]
+        self.keep = [keep] if isinstance(keep, str) else keep
+        self.name_sample = None
+        self.transform = plain_partial(transform)
+        if names is not None:
+            if self.nodes or keep is not None:
+                self.name_sample = NameValues(names)
+            else:
+                self.transform = NameValues(names, self.transform)
         self.train_options = options | dict(train_dataloader or {})
         self.val_options = options | dict(val_dataloader or {})
         if "local_shuffle_buffer_size" not in self.train_options and any(
@@ -242,8 +303,19 @@ class DataModule(L.LightningDataModule):
                 "rank": trainer.global_rank,
                 "world_size": trainer.world_size,
             }
+        add_nodes = None
+        if self.nodes or self.keep is not None:
+            calls = [call for call, train_only in self.nodes if train or not train_only]
+            add_nodes = partial(
+                NodeDataset, calls=calls, keep=self.keep, name_values=self.name_sample
+            )
         return make_loader(
-            dataset, train=train, transform=self.transform, **progress, **options
+            dataset,
+            train=train,
+            transform=self.transform,
+            add_nodes=add_nodes,
+            **progress,
+            **options,
         )
 
     def train_dataloader(self):

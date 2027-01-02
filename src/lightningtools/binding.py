@@ -3,6 +3,7 @@
 import difflib
 import inspect
 from collections.abc import Callable, Iterable, Mapping
+from functools import partial
 from typing import Any
 
 import torch
@@ -20,6 +21,10 @@ class MissingInputError(KeyError):
         return self.args[0]  # KeyError would show it quoted
 
 
+class WrongResultError(TypeError):
+    """A function returned something that does not fit its settings."""
+
+
 def suggest(name: str, names: Iterable[str]) -> str | None:
     """The one of names that is probably meant."""
     return next(iter(difflib.get_close_matches(name, map(str, names), 1)), None)
@@ -29,8 +34,8 @@ class BoundCall:
     """Calls fn with values picked from the batch and previous outputs, returns a dict.
 
     inputs maps argument names of fn to names of values. Other arguments are matched by
-    name, optional ones only without inputs. output names the result, default_output only
-    does so if the result is not a dict yet.
+    name, optional ones only without inputs, and not those already set in a partial.
+    output names the result, default_output only does so if the result is not a dict yet.
     """
 
     def __init__(
@@ -53,6 +58,8 @@ class BoundCall:
         self.inputs = dict(inputs or {})
         self.required = set(self.inputs)
         self.takes_everything = False
+        # a partial of a partial is merged into one
+        self.preset = set(fn.keywords) if isinstance(fn, partial) else set()
         try:
             # signature of a module itself is always (*args, **kwargs)
             parameters = inspect.signature(
@@ -83,6 +90,8 @@ class BoundCall:
         for p in parameters:
             if p.kind in (p.VAR_KEYWORD, p.VAR_POSITIONAL) or p.name in self.inputs:
                 continue
+            if p.name in self.preset:
+                continue
             is_required = p.default is p.empty
             if is_required and p.kind is not p.POSITIONAL_ONLY:
                 self.required.add(p.name)
@@ -90,12 +99,14 @@ class BoundCall:
                 self.inputs[p.name] = p.name
 
     def reads(self, name: str) -> bool:
-        return self.takes_everything or name in self.inputs.values()
+        if self.takes_everything:
+            return name not in self.preset
+        return name in self.inputs.values()
 
     def select(self, values: dict[str, Any]) -> dict[str, Any]:
         """The part of values that is used."""
         if self.takes_everything:
-            return values
+            return {k: v for k, v in values.items() if k not in self.preset}
         return {v: values[v] for v in self.inputs.values() if v in values}
 
     def __call__(self, /, **values: Any) -> dict[str, Any]:
@@ -112,14 +123,14 @@ class BoundCall:
                 bool(matches),
             )
         if self.takes_everything:
-            result = self.fn(**values)
+            result = self.fn(**self.select(values))
         else:
             result = self.fn(
                 **{k: values[v] for k, v in self.inputs.items() if v in values}
             )
         if self.output is not None:
             if isinstance(result, Mapping) and self.output in result:
-                raise ValueError(
+                raise WrongResultError(
                     f"{self.name} already returns a dict with `{self.output}` in it, "
                     "remove `output`."
                 )
@@ -128,4 +139,4 @@ class BoundCall:
             return dict(result)
         if self.default_output is not None:
             return {self.default_output: result}
-        raise TypeError(f"{self.name} does not return a dict, name its result.")
+        raise WrongResultError(f"{self.name} does not return a dict, name its result.")

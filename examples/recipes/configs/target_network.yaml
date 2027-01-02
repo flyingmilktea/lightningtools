@@ -1,0 +1,23 @@
+# A model with several methods, one of which uses a copy that is only updated now and then.
+model:
+  # a function that returns modules and methods, see target_network.py
+  encoder: {_target_: target_network.build, refresh_every: 2}
+  decoder: {_target_: models.Net}
+pipeline:
+  # fn is the name of a method
+  - {module: encoder, fn: encode}
+  - {module: encoder, fn: encode_target}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+# without the target, which is only needed for the loss
+inference:
+  - {module: encoder, fn: encode}
+  - {module: decoder, inputs: {x: latent}, output: reconstruction}
+loss:
+  mse: {fn: torch.nn.functional.mse_loss, inputs: {input: reconstruction, target: image}}
+  similar: {fn: torch.nn.functional.mse_loss, inputs: {input: predicted, target: target}}
+optimizer: {_target_: torch.optim.AdamW, lr: 0.05}
+data:
+  train: {_target_: models.Data}
+  val: {_target_: models.Data}
+  batch_size: 8
+trainer: {max_epochs: 3, accelerator: cpu, log_every_n_steps: 1}
