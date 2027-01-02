@@ -13,8 +13,9 @@ from lightningtools import reporter
 from lightningtools.cli import register_resolvers
 from lightningtools.config import OptimizerConfig
 from lightningtools.loading import build_module
+from lightningtools.optimizing import gradient_norm
 from lightningtools.summary import describe_run
-from lightningtools.trainer import BaseLightningModule, gradient_norm
+from lightningtools.trainer import BaseLightningModule
 
 
 @pytest.mark.parametrize(
