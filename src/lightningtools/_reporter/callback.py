@@ -5,6 +5,7 @@ from loguru import logger
 
 from lightningtools import reporter
 from lightningtools._reporter import TRAIN, Run, Writer, usable_step
+from lightningtools.utils import count_batches
 
 
 class LightningWriter(Writer):
@@ -46,9 +47,11 @@ class ReporterCallback(L.Callback):
     """Activates the reporter while the trainer runs. BaseLightningModule adds it itself."""
 
     def setup(self, trainer, pl_module, stage):
-        # optimizers take turns on each step, log a full turn to cover all of them
-        # other lightning modules do not have optimizer_order
+        # if optimizers take turns on batches, log a full turn to cover all of them
+        # other lightning modules do not have these
         turns = len(getattr(pl_module, "optimizer_order", [None]))
+        if getattr(pl_module, "same_batch", False):
+            turns = 1
         reporter.active = Run(
             LightningWriter(trainer, pl_module),
             reporter.write_fns,
@@ -76,7 +79,7 @@ class ReporterCallback(L.Callback):
         run = reporter.active
         if run is None:
             return
-        run.set_step(trainer.global_step, split)
+        run.set_step(count_batches(trainer), split)
         if first is not None:
             run.first_batch = first
 

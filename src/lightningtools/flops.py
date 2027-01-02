@@ -73,7 +73,7 @@ class CountFlops(Callback):
                     for name in dict.fromkeys(pl_module.optimizer_order):
                         pl_module.pipelines[name](
                             **batch,
-                            step=pl_module.global_step,
+                            step=pl_module.count_batches(),
                             optimizer_idx=pl_module.optimizer_order.index(name),
                         )
             except Exception as error:  # noqa: BLE001, must not stop training

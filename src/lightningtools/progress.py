@@ -8,6 +8,7 @@ from lightning.pytorch.callbacks import Callback, ModelSummary
 from loguru import logger
 
 from lightningtools.summary import print_run
+from lightningtools.utils import count_batches
 
 
 class ConsoleResults(Callback):
@@ -80,7 +81,7 @@ class ConsoleResults(Callback):
             return
         results = ", ".join(f"{k} {float(v):.4g}" for k, v in metrics.items())
         message = (
-            f"epoch {trainer.current_epoch}, step {trainer.global_step}: {results}"
+            f"epoch {trainer.current_epoch}, step {count_batches(trainer)}: {results}"
         )
         self.write(message, pl_module)
 

@@ -29,7 +29,7 @@ def test_validation_results_are_printed_every_epoch(fit, messages):
 
     results = [x for x in messages if x.startswith("epoch")]
     assert len(results) == 2
-    assert results[0].startswith("epoch 0, step 20: valid/")
+    assert results[0].startswith("epoch 0, step 19: valid/")
     assert "valid/loss" in results[1]
 
 

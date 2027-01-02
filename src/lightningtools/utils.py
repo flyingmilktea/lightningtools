@@ -1,4 +1,5 @@
 from functools import reduce
+from typing import Any
 
 import torch
 
@@ -31,3 +32,13 @@ def rgetattr(obj, attr, *args):
         return getattr(obj, attr, *args)
 
     return reduce(_getattr, [obj] + attr.split("."))
+
+
+def count_batches(trainer: Any) -> int:
+    """Number of the current training batch, from 0 and over all epochs. It continues after
+    resuming, and stays at the last one in validation.
+
+    Lightning uses it for the steps in logs. Its global_step is different, which counts steps
+    of all optimizers and is used for max_steps and checkpoints.
+    """
+    return max(trainer.fit_loop.epoch_loop.total_batch_idx, 0)

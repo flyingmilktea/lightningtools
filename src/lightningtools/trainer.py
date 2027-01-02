@@ -23,7 +23,7 @@ from lightningtools.pipeline import (
     check_batch,
 )
 from lightningtools.progress import ConsoleResults
-from lightningtools.utils import detach_any
+from lightningtools.utils import count_batches, detach_any
 
 DEFAULT_MONITOR = "valid/loss"
 
@@ -190,9 +190,12 @@ class BaseLightningModule(L.LightningModule):
             )
         return self.inference_pipeline
 
+    def count_batches(self) -> int:
+        return 0 if self._trainer is None else count_batches(self.trainer)
+
     def forward(self, batch: Mapping[str, Any]) -> dict[str, Any]:
         check_batch(batch)
-        return self.get_inference_pipeline()(**batch, step=self.global_step)
+        return self.get_inference_pipeline()(**batch, step=self.count_batches())
 
     def compute_loss(
         self,
@@ -209,15 +212,15 @@ class BaseLightningModule(L.LightningModule):
         if (
             optimizer_idx is not None
             and isinstance(losses, LossSet)
-            and not losses.active(self.global_step, is_training=True)
+            and not losses.active(self.count_batches(), is_training=True)
         ):
             return None  # the pipeline would run for nothing
         pipeline: Any = self.pipelines[name]
         model_output = pipeline(
-            **batch, optimizer_idx=optimizer_idx, step=self.global_step
+            **batch, optimizer_idx=optimizer_idx, step=self.count_batches()
         )
         values = batch | model_output
-        context = {"step": self.global_step, "skipped": pipeline.skipped}
+        context = {"step": self.count_batches(), "skipped": pipeline.skipped}
         loss_dict = losses(**values, **context, optimizer_idx=optimizer_idx)
         if len(loss_dict) == 0:
             return None

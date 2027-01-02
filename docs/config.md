@@ -98,7 +98,7 @@ pipeline:
 | `output` | Name of the result. Leave it out if it returns a dictionary, whose keys are the names |
 | `train_only` | Skip it in validation, inference and export, such as augmentation. Return it under the name of its input, so that the next nodes also work without it |
 | `freeze` | Run it without gradients |
-| `start_step` | Skip it before this training step |
+| `start_step` | Skip it before this [step](#steps) |
 | `cond` | Skip it if false |
 | `sampler` | Function that calls the module in a loop, see [Deployment](deployment.md) |
 | `overwrite` | Do not warn when it replaces a value that it does not take as input |
@@ -112,6 +112,16 @@ loss:
   mel: my_project.mel_loss
   adv: {fn: my_project.adversarial_loss, scale: 0.1, train_only: true}
 ```
+
+### Steps
+
+A step is one training batch, counted over all epochs from 0. That is what `start_step` means, as
+well as `step`, which every function can take as an argument. It is also the step in the logs. It
+continues after resuming, and starts at 0 again in a new [stage](#stages).
+
+`max_steps` of the trainer and the step in names of checkpoints are `global_step` of Lightning
+instead, which counts updates. That is a different number with several optimizers, or with
+`accumulate_grad_batches`.
 
 While no loss of an optimizer has reached its `start_step`, its pipeline does not run in training,
 so neither do functions in it that store a value for another optimizer.

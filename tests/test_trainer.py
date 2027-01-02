@@ -9,6 +9,7 @@ from lightning.pytorch.plugins.precision import MixedPrecision, Precision
 from loguru import logger
 from omegaconf import OmegaConf
 
+from lightningtools import reporter
 from lightningtools.cli import register_resolvers
 from lightningtools.config import OptimizerConfig
 from lightningtools.loading import build_module
@@ -330,3 +331,55 @@ def test_gradient_norm_is_logged_between_steps(fit):
     module.accumulate_grad_batches = 4
     trainer = fit(module, log_every_n_steps=3)
     assert len(logged(trainer, "train_g/grad_norm")) >= 4
+
+
+def module_that_records_steps(same_batch=False, batches=1):
+    """Also reports the step, to compare it with the one in the logs."""
+    module: Any = ToyModule(("g", "d"))
+    module.same_batch = same_batch
+    module.accumulate_grad_batches = batches
+    seen: dict[str, list[int]] = {"g": [], "d": []}
+
+    def make_loss(name):
+        def loss(step, **values):
+            if module.training:
+                seen[name].append(step)
+            reporter.report(f"step_{name}", float(step))
+            return {"l": values[f"y_{name}"] ** 2}
+
+        return loss
+
+    for name in seen:
+        module.losses[name] = make_loss(name)
+    return module, seen
+
+
+@pytest.mark.parametrize("batches", [1, 4])
+@pytest.mark.parametrize("same_batch", [False, True])
+def test_steps_are_batches(fit, tmp_path, same_batch, batches):
+    module, seen = module_that_records_steps(same_batch, batches)
+    trainer = fit(module, val=True, max_epochs=2, val_check_interval=10)
+    trainer.save_checkpoint(tmp_path / "last.ckpt")
+
+    steps = list(range(40))
+    expected = (
+        {"g": steps, "d": steps} if same_batch else {"g": steps[::2], "d": steps[1::2]}
+    )
+    assert seen == expected
+
+    # same as the step that lightning gives to loggers
+    for name in ("step_g", "step_d", "val_step_g"):
+        found = [(x, v[name]) for x, v in trainer.logger.metrics if name in v]
+        assert found
+        # the last one of each optimizer when they take turns
+        assert all(0 <= step - value < 2 for step, value in found), name
+        if same_batch:
+            assert all(step == value for step, value in found), name
+    # one batch for each optimizer if they take turns
+    media = [step for step, name in trainer.logger.media if name == "direct_d"]
+    assert media == ([0, 10, 20, 30] if same_batch else [1, 11, 21, 31])
+
+    resumed, seen = module_that_records_steps(same_batch, batches)
+    fit(resumed, max_epochs=3, ckpt_path=tmp_path / "last.ckpt")
+    assert min(seen["g"]) == 40
+    assert max(seen["d"]) == 59
