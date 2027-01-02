@@ -417,6 +417,17 @@ def make_module(**overrides) -> Any:
         ({"model": {"a": 1}}, r"\['a'\] in `model` have to be modules"),
         ({"model": {"trainer": torch.nn.Identity()}}, "a in a pipeline"),
         ({"metrics": {"l": lambda z: z.mean()}}, "both a loss and a metric"),
+        (
+            {"metrics": {"m": {"fn": lambda z: z.mean(), "output": "l"}}},
+            "both a loss and a metric",
+        ),
+        (
+            {
+                "loss": {"l": {"fn": lambda z: z.mean(), "output": "m"}},
+                "metrics": {"m": lambda z: z.mean()},
+            },
+            "both a loss and a metric",
+        ),
         ({"metrics": {"loss": lambda z: z.mean()}}, "rename that metric"),
         (
             {"metrics": {"m": {"fn": lambda z: z.mean(), "scale": 2}}},

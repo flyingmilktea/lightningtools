@@ -320,8 +320,8 @@ def make_plan(
     first = plan.order[0]
     check_phases(plan.losses, first)
     plan.metrics = MetricSet(make_metrics(metrics, modules))
-    names = {x.call.default_output for x in plan.losses[first].losses}
-    clash = names & set(drop_null(metrics))
+    names = {logged_name(x.call) for x in plan.losses[first].losses}
+    clash = names & {logged_name(x) for x in plan.metrics.metrics}
     reject(
         clash, f"{sorted(map(str, clash))} are both a loss and a metric, rename one."
     )
@@ -337,6 +337,10 @@ def make_plan(
             logger.warning(f"{node.name} can be trained but not exported: {error}")
     plan.param_groups = group_parameters(plan)
     return plan
+
+
+def logged_name(call: BoundCall) -> str | None:
+    return call.output or call.default_output
 
 
 def get_members(plan: Plan) -> dict[str, list[str]]:
