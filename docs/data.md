@@ -15,10 +15,23 @@ data:
   names: [image, label]
 ```
 
-`train` and `val` can be Hugging Face datasets (also streaming), PyTorch datasets, lists of
-dictionaries, ray datasets or a `DataLoader`. Images of Hugging Face datasets become tensors of integers from 0
-to 255, which needs `pillow`. `transform` is a function applied to each batch. All other
-options go to the loader, such as `batch_size` and `num_workers`.
+All other options go to the loader, such as `batch_size` and `num_workers`. Put those that differ
+between training and validation in `train_dataloader` and `val_dataloader`.
+
+## Kinds of datasets
+
+`train` and `val` can be any of these:
+
+| | `nodes`, `keep`, skipping samples | `transform` | Shuffled in training |
+| --- | --- | --- | --- |
+| PyTorch or Hugging Face dataset, list of dictionaries | Yes | Yes | Yes |
+| Streaming Hugging Face dataset | No | Yes | Within `shuffle_buffer` samples |
+| Other `IterableDataset` | No | Yes | No |
+| Ray dataset | No | Yes | If you set `local_shuffle_buffer_size` |
+| Finished `DataLoader` | No | No | As set in it |
+
+`transform` is a function that gets each batch, and `nodes` get each sample. Images of Hugging Face
+datasets become tensors of integers from 0 to 255, which needs `pillow`.
 
 ## Preparing samples
 
@@ -40,14 +53,12 @@ The options are the same as for nodes of a [pipeline](config.md#pipelines): `fn`
 `output` and `train_only`. Each function can use the values of the sample and of all nodes before
 it. `keep` has the names that go into the batch, which is everything without it.
 
-This needs a dataset with an index, so not streaming or ray datasets or a finished `DataLoader`.
 See [data_nodes.yaml](../examples/recipes/configs/data_nodes.yaml) for a complete example.
 
 ### Mixing datasets
 
-To mix datasets that have to be loaded in different ways, give each one its own nodes with
-`lightningtools.data.prepare`. It returns a normal dataset, so it works with everything that
-combines them:
+To mix datasets that are loaded in different ways, give each one its own nodes with
+`lightningtools.data.prepare`, which returns a normal dataset:
 
 ```yaml
 data:
@@ -69,16 +80,20 @@ data:
 They all need the same names in `keep` to be in one batch. `train_only` does not work in `prepare`,
 since `train` and `val` each have their own.
 
-## Samples that fail to load
+## Skipping samples
 
-A sample that fails to load is skipped with a warning, so the batch gets smaller. If a whole
-batch fails, the one next to it is used twice. Training stops when more than 100 samples fail,
-counted separately for training and validation. Change the limit with `skip_errors`, or set it
-to 0 to stop at the first error. This does not work for streaming and ray datasets or a finished
-`DataLoader`, where any error stops the run. Errors in `collate_fn` and `transform` always do, and so
-do mistakes in the config such as a missing input.
+Where this does not work, any error stops the run, see [Kinds of datasets](#kinds-of-datasets).
 
-## Skipping samples on purpose
+### Samples that fail to load
+
+They are skipped with a warning, so the batch gets smaller. If a whole batch fails, the one next to
+it is used twice. Training stops when more than 100 samples fail, counted separately for training
+and validation. Change the limit with `skip_errors`, or set it to 0 to stop at the first error.
+
+Errors in `collate_fn` and `transform` always stop the run, and so do mistakes in the config such as
+a missing input.
+
+### Samples you do not want
 
 Raise `SkipSample` to leave out a sample that you do not want, such as a clip that is too short:
 
@@ -94,8 +109,5 @@ def trim_silence(audio):
 ```
 
 It works in every function that loads a sample, in `nodes` as well as in your own dataset. These
-samples do not count towards `skip_errors`. The log has one line with how many there were for each
-reason, such as `skipped 312 of 13100 samples: too short (290), too long (22)`. So leave anything
-that differs between samples out of the reason. It is an error if every sample is skipped.
-
-This does not work for streaming and ray datasets or a finished `DataLoader` either.
+samples do not count towards `skip_errors`. The log counts them by reason, such as
+`skipped 312 of 13100 samples: too short (290), too long (22)`, so use the same few reasons.

@@ -69,8 +69,8 @@ things that are missing or are not what you meant:
 ```
 
 Each run writes to a new folder, `outputs/<date>/<time>`: metrics in `metrics.csv`, the
-checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `valid/`, or
-with `train_` and the name of the optimizer, which is `main` if there is only one.
+checkpoint in `last.ckpt`, and the config in `.hydra`. Names of metrics start with `train/` or
+`valid/`.
 
 The random seed is 42, unless you set `seed`.
 
@@ -125,9 +125,9 @@ logits = pipeline(image=images)["logits"]
 
 | Page | What it covers |
 | --- | --- |
-| [Config](docs/config.md) | Pipelines, several optimizers, stages, and passing functions |
-| [Data](docs/data.md) | Kinds of datasets, naming values, transforms, and samples that fail to load |
-| [Training](docs/training.md) | Console output, resuming, checkpoint paths, averaged weights, `torch.compile` |
+| [Config](docs/config.md) | Models, pipelines, losses, several optimizers, stages, and passing functions |
+| [Data](docs/data.md) | Kinds of datasets, preparing samples, and skipping them |
+| [Training](docs/training.md) | Naming and resuming runs, checkpoints, logs, and optimization |
 | [Deployment](docs/deployment.md) | Exporting, samplers, and averaging checkpoints |
 | [Extending](docs/extending.md) | Your own `LightningModule`, and logging from model code |
 

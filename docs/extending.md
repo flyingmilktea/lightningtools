@@ -22,8 +22,7 @@ class MyModule(BaseLightningModule):
 ### Changing the training step
 
 The [hooks of Lightning](https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#hooks)
-around the backward and the optimizer step work here too, although optimization is manual. That
-includes those that Lightning only calls with automatic optimization:
+around the backward and the optimizer step work here too, although optimization is manual:
 
 | Override | To change |
 | --- | --- |
@@ -45,9 +44,7 @@ class MyModule(BaseLightningModule):
 ```
 
 With several optimizers, they are called for each one. Unlike in Lightning, the forward and backward
-have already run when `optimizer_step` is called, and the closure only sets the gradients. Callbacks
-can use `on_before_zero_grad`, `on_before_backward`, `on_after_backward` and
-`on_before_optimizer_step`.
+have already run when `optimizer_step` is called, and the closure only sets the gradients.
 
 ### Settings in one place
 
@@ -76,10 +73,8 @@ reporter.report("attention_entropy", entropy)
 reporter.report("sample", tag="audio", wav=wav)  # after reporter.register("audio", fn)
 ```
 
-In training, the name is used as it is. In validation, `sample` becomes `valid/sample`, next to
-`valid/loss`. A name with a section of its own, such as `attention/entropy`, becomes
-`valid_attention/entropy`. In testing it is `test` instead of `valid`. Names that already have the
-split stay as they are, such as `val_loss`.
+In training, the name is used as it is. In validation, `sample` becomes `valid/sample`, and
+`attention/entropy` becomes `valid_attention/entropy`.
 
 It does nothing in deployment. For your own `Trainer` with a plain `LightningModule`, add
 `lightningtools.ReporterCallback()` to its callbacks. Without lightning:
