@@ -37,8 +37,15 @@ runs/baseline already has a checkpoint of step 5000, saved 2026-12-31 10:15. Res
 ```
 
 `y` continues from the newest checkpoint in the folder. `n` starts a new run in `runs/baseline-v1`,
-and leaves the one that is there as it is. To skip the question, set `resume=true` or `resume=false`,
-which is needed for jobs without a terminal. It does not ask with `--multirun`.
+and leaves the one that is there as it is. Jobs without a terminal need the answer in advance:
+
+| | If there is a checkpoint | If there is none |
+| --- | --- | --- |
+| `resume=true` | Continues | Stops with an error |
+| `resume=false` | Starts a new run | Starts |
+| `resume=auto` | Continues | Starts, for jobs that restart by themselves |
+
+It does not ask with `--multirun`.
 
 ### Choosing which checkpoints to save
 

@@ -16,6 +16,8 @@ from lightningtools.loading import ignore_pickled_optimizers
 
 # tells the processes that lightning starts for more GPUs what was chosen in the first one
 CHOSEN = "LIGHTNINGTOOLS_RESUME_FROM"
+# resume if there is a checkpoint, otherwise start
+AUTO = "auto"
 
 
 class AskToResume(Callback):
@@ -36,7 +38,10 @@ def choose_run(cfg: DictConfig) -> None:
     folder to start a new one. Does nothing if there is no checkpoint in it.
     """
     resume = cfg.get("resume")
-    if resume and cfg.get("last_ckpt") is not None:
+    if resume not in (None, True, False, AUTO):
+        raise ValueError(f"resume has to be true, false or {AUTO}, not `{resume}`.")
+    is_auto = resume == AUTO
+    if resume and not is_auto and cfg.get("last_ckpt") is not None:
         return
     if "LOCAL_RANK" in os.environ and CHOSEN in os.environ:
         checkpoint = os.environ[CHOSEN]
@@ -48,6 +53,7 @@ def choose_run(cfg: DictConfig) -> None:
             if resume is None:
                 resume = ask(f"{folder} already has {describe(checkpoint)}. Resume it?")
             if not resume:
+                check_is_single(folder)
                 move_run(cfg, next_free(folder))
         os.environ[CHOSEN] = str(checkpoint) if resume and checkpoint else ""
     if resume and checkpoint:
@@ -55,6 +61,21 @@ def choose_run(cfg: DictConfig) -> None:
             cfg.last_ckpt = str(checkpoint)
             cfg.resume = True
         logger.info(f"resuming from {checkpoint}")
+    elif is_auto:
+        cfg.resume = False
+
+
+def is_one_of_several() -> bool:
+    """Started by torchrun, where each process decides without knowing of the others."""
+    return "LOCAL_RANK" in os.environ and os.environ.get("WORLD_SIZE") != "1"
+
+
+def check_is_single(folder: Path) -> None:
+    if is_one_of_several():
+        sys.exit(
+            f"{folder} already has a checkpoint, and processes of torchrun cannot agree on "
+            "the name of a new folder. Set hydra.run.dir to one."
+        )
 
 
 def move_run(cfg: DictConfig, folder: Path) -> None:
@@ -101,10 +122,11 @@ def describe(checkpoint: Path) -> str:
 
 
 def ask(question: str) -> bool:
-    if not sys.stdin.isatty():
+    if is_one_of_several() or not sys.stdin.isatty():
         sys.exit(
             f"{question} There is no terminal to answer in, so set resume=true to continue "
-            "that run, or resume=false to start a new one next to it."
+            "that run, or resume=false to start a new one next to it. For jobs that restart "
+            f"by themselves, resume={AUTO} continues if there is a checkpoint."
         )
     while True:
         try:

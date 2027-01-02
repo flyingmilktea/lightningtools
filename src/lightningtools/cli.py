@@ -37,6 +37,7 @@ from lightningtools.loading import (
     load_pretrained_module,
     own_module_config,
 )
+from lightningtools.resuming import AUTO
 from lightningtools.stages import STAGE, drop_replaced_arguments
 
 # also save on errors and ctrl-c, which older versions of lightning cannot
@@ -193,6 +194,8 @@ def check_config(cfg):
         missing.append("`model`, a module or several by name")
     if cfg.get("data") is None:
         missing.append("`data`, with `train` and optionally `val`")
+    if cfg.get("resume") == AUTO:  # otherwise replaced before this
+        raise ValueError(f"resume={AUTO} does not work with --multirun.")
     if cfg.get("resume", False) and cfg.get("last_ckpt") is None:
         missing.append(
             "`last_ckpt`, the checkpoint to `resume` from, and the output folder has none"

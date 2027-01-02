@@ -104,6 +104,38 @@ def test_interrupted_fine_tuning_can_be_resumed(tmp_path, answer):
     assert (cfg.last_ckpt, cfg.resume) == (str(checkpoint), True)
 
 
+def test_auto_resumes_only_if_there_is_a_checkpoint(tmp_path):
+    started = choose(tmp_path / "run", resume="auto", last_ckpt="pretrained.ckpt")
+    assert (started.last_ckpt, started.resume) == ("pretrained.ckpt", False)
+
+    checkpoint = save(tmp_path / "run" / "last.ckpt")
+    restarted = choose(tmp_path / "run", resume="auto", last_ckpt="pretrained.ckpt")
+    assert (restarted.last_ckpt, restarted.resume) == (str(checkpoint), True)
+
+
+def test_other_values_are_rejected(tmp_path, capsys):
+    with pytest.raises(SystemExit):
+        choose(tmp_path, resume="no")
+    assert "true, false or auto, not `no`" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("settings", "error"),
+    [({}, "no terminal"), ({"resume": False}, "Set hydra.run.dir")],
+)
+def test_processes_of_torchrun_do_not_decide(
+    tmp_path, monkeypatch, answer, settings, error
+):
+    """Each would ask, or pick a folder of its own."""
+    answer("y")
+    save(tmp_path / "run" / "last.ckpt")
+    monkeypatch.setenv("LOCAL_RANK", "0")
+    with pytest.raises(SystemExit, match=error):
+        choose(tmp_path / "run", **settings)
+    monkeypatch.delenv(CHOSEN, raising=False)
+    assert choose(tmp_path / "run", resume="auto").resume
+
+
 def test_does_not_wait_without_a_terminal(tmp_path, monkeypatch):
     save(tmp_path / "run" / "last.ckpt")
     monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
@@ -200,6 +232,10 @@ def test_on_the_command_line(tmp_path):
     assert code == 0, log[-3000:]
     assert torch.load(path / "last.ckpt")["global_step"] == 16
     assert {"metrics.csv", "metrics-v1.csv"} <= {x.name for x in path.iterdir()}
+
+    code, log = run(path, "resume=auto", "trainer.max_epochs=3")
+    assert code == 0, log[-3000:]
+    assert torch.load(path / "last.ckpt")["global_step"] == 24
 
     code, log = run(path, "resume=false")
     assert code == 0, log[-3000:]
