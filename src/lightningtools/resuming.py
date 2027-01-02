@@ -64,13 +64,21 @@ def move_run(cfg: DictConfig, folder: Path) -> None:
 
 
 def find_last_checkpoint(folder: Path) -> Path | None:
-    """The newest one. Also in subfolders, which a ModelCheckpoint in the config can use."""
+    """The newest one. Also in subfolders, which a ModelCheckpoint in the config can use, but
+    not those of other runs.
+    """
     # last.ckpt can be a copy of another one, from the same moment
     return max(
-        folder.rglob("*.ckpt"),
+        (path for path in folder.rglob("*.ckpt") if not is_of_other_run(path, folder)),
         key=lambda path: (path.stat().st_mtime, path.name.startswith("last")),
         default=None,
     )
+
+
+def is_of_other_run(checkpoint: Path, folder: Path) -> bool:
+    """Hydra adds .hydra to the folder of each run."""
+    between = checkpoint.relative_to(folder).parents
+    return any((folder / x / ".hydra").exists() for x in between if x != Path())
 
 
 def next_free(folder: Path) -> Path:

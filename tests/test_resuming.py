@@ -148,6 +148,15 @@ def test_find_last_checkpoint(tmp_path):
     assert find_last_checkpoint(tmp_path) == newest
 
 
+def test_checkpoints_of_runs_inside_the_folder_are_left_out(tmp_path):
+    save(tmp_path / "ablation" / "checkpoints" / "last.ckpt")
+    (tmp_path / "ablation" / ".hydra").mkdir()
+    (tmp_path / ".hydra").mkdir()
+    assert find_last_checkpoint(tmp_path) is None
+    own = save(tmp_path / "checkpoints" / "last.ckpt", age=10)
+    assert find_last_checkpoint(tmp_path) == own
+
+
 def test_metrics_from_before_resuming_are_kept(tmp_path):
     keep_metrics(tmp_path)
     for text in ("a", "b"):
