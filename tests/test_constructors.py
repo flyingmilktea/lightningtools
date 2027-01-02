@@ -9,6 +9,7 @@ import torch
 from conftest import needs_export
 
 from lightningtools.export import export_pipeline
+from lightningtools.loading import build_module
 from lightningtools.runtime import load
 from lightningtools.trainer import BaseLightningModule
 
@@ -191,3 +192,15 @@ def test_fallback_of_a_model_with_noise(tmp_path):
         fallback=["net.sample"],
         configs={"net": {"_target_": "test_constructors.build_noisy"}},
     )
+
+
+def test_target_network_is_not_refreshed_in_validation(load_config):
+    module: Any = build_module(load_config("target_network"))
+    torch.nn.init.zeros_(module.encoder.weight)
+    for is_training in (False, True):
+        module.train(is_training)
+        module.pipelines["main"](
+            image=torch.randn(2, module.encoder.in_features), step=0
+        )
+        refreshed = torch.equal(module.encoder_copy.weight, module.encoder.weight)
+        assert refreshed == is_training

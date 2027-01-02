@@ -17,7 +17,8 @@ def build(refresh_every=2):
         return {"latent": latent, "predicted": head(latent)}
 
     def encode_target(image, step):
-        if step % refresh_every == 0:
+        # not in validation, which would change the training after it
+        if encoder.training and step % refresh_every == 0:
             frozen.load_state_dict(encoder.state_dict())
         return {"target": frozen(image.flip(-1))}
 
