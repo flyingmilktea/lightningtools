@@ -5,9 +5,11 @@ from typing import Any
 import pytest
 import torch
 from hydra.utils import instantiate
+from omegaconf import OmegaConf
 
 from lightningtools.binding import MissingInputError, WrongResultError
-from lightningtools.data import DataModule, SkipSample
+from lightningtools.cli import build_data
+from lightningtools.data import DataModule, SkipSample, prepare
 
 ROWS = [{"index": i} for i in range(4)]
 
@@ -194,3 +196,54 @@ def test_nodes_can_skip_samples():
     """Those after it do not run."""
     (batch,) = batches({"fn": skip_odd}, {"fn": not_for_odd}, skip_errors=0)
     assert batch["index"].tolist() == [0, 2]
+
+
+def list_rows(name, count):
+    return [{name: i} for i in range(count)]
+
+
+def load_other(number):
+    if number == 1:
+        raise SkipSample("odd")
+    return {"x": torch.tensor([number + 10.0])}
+
+
+def mixed_config(**options):
+    def entry(name, count, fn):
+        return {
+            "_target_": "lightningtools.data.prepare",
+            "dataset": {
+                "_target_": "test_data_nodes.list_rows",
+                "name": name,
+                "count": count,
+            },
+            "nodes": [{"fn": f"test_data_nodes.{fn}"}],
+            "keep": ["x"],
+        }
+
+    datasets = [entry("index", 2, "load"), entry("number", 3, "load_other")]
+    mixed = {"_target_": "torch.utils.data.ConcatDataset", "datasets": datasets}
+    return OmegaConf.create({"data": {"train": mixed, "val": mixed} | options})
+
+
+@pytest.mark.parametrize("num_workers", [0, 2])
+def test_datasets_with_their_own_nodes(num_workers):
+    cfg = mixed_config(
+        nodes=[{"fn": "test_data_nodes.double"}], batch_size=5, num_workers=num_workers
+    )
+    (batch,) = build_data(cfg).val_dataloader()
+
+    assert list(batch) == ["x"]
+    assert batch["x"].flatten().tolist() == [0, 2, 20, 24]
+
+
+def test_prepare_with_names():
+    dataset = prepare([(1, 2)], [{"fn": load}], keep="size", names=["index", "label"])
+    assert dataset[0] == {"size": 1}
+
+
+def test_prepare_where_it_does_not_work():
+    with pytest.raises(ValueError, match="train_only does not work in `prepare`"):
+        prepare(ROWS, [{"fn": load, "train_only": True}])
+    with pytest.raises(ValueError, match=r"prepare does not work with .* DataLoader"):
+        prepare(torch.utils.data.DataLoader(ROWS), [{"fn": load}])  # ty: ignore

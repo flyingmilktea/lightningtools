@@ -43,6 +43,32 @@ it. `keep` has the names that go into the batch, which is everything without it.
 This needs a dataset with an index, so not streaming or ray datasets or a finished `DataLoader`.
 See [data_nodes.yaml](../examples/recipes/configs/data_nodes.yaml) for a complete example.
 
+### Mixing datasets
+
+To mix datasets that have to be loaded in different ways, give each one its own nodes with
+`lightningtools.data.prepare`. It returns a normal dataset, so it works with everything that
+combines them:
+
+```yaml
+data:
+  train:
+    _target_: torch.utils.data.ConcatDataset
+    datasets:
+      - _target_: lightningtools.data.prepare
+        dataset: {_target_: my_project.list_podcasts}   # returns [{"path": ...}, ...]
+        nodes: [{fn: my_project.load_mp3}, {fn: my_project.spectrum}]
+        keep: [mel]
+      - _target_: lightningtools.data.prepare
+        dataset: {_target_: my_project.list_features}
+        nodes: [{fn: my_project.load_mel}]
+        keep: [mel]
+  nodes:                                                # optional, runs on all of them afterwards
+    - {fn: my_project.add_noise, train_only: true}
+```
+
+They all need the same names in `keep` to be in one batch. `train_only` does not work in `prepare`,
+since `train` and `val` each have their own.
+
 ## Samples that fail to load
 
 A sample that fails to load is skipped with a warning, so the batch gets smaller. If a whole
