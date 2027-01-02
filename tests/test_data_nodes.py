@@ -7,7 +7,7 @@ import torch
 from hydra.utils import instantiate
 
 from lightningtools.binding import MissingInputError, WrongResultError
-from lightningtools.data import DataModule
+from lightningtools.data import DataModule, SkipSample
 
 ROWS = [{"index": i} for i in range(4)]
 
@@ -177,3 +177,20 @@ def test_lists_of_rows_and_of_training_phases():
 def test_wrong_nodes_are_explained(node, error):
     with pytest.raises(ValueError, match=error):
         DataModule(ROWS, nodes=[node])
+
+
+def skip_odd(index):
+    if index % 2:
+        raise SkipSample("odd")
+    return {}
+
+
+def not_for_odd(index):
+    assert index % 2 == 0
+    return {}
+
+
+def test_nodes_can_skip_samples():
+    """Those after it do not run."""
+    (batch,) = batches({"fn": skip_odd}, {"fn": not_for_odd}, skip_errors=0)
+    assert batch["index"].tolist() == [0, 2]

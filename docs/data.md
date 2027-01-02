@@ -51,3 +51,25 @@ counted separately for training and validation. Change the limit with `skip_erro
 to 0 to stop at the first error. This does not work for streaming and ray datasets or a finished
 `DataLoader`, where any error stops the run. Errors in `collate_fn` and `transform` always do, and so
 do mistakes in the config such as a missing input.
+
+## Skipping samples on purpose
+
+Raise `SkipSample` to leave out a sample that you do not want, such as a clip that is too short:
+
+```python
+from lightningtools.data import SkipSample
+
+
+def trim_silence(audio):
+    audio = remove_silence(audio)
+    if len(audio) < 32000:
+        raise SkipSample("too short")
+    return {"audio": audio}
+```
+
+It works in every function that loads a sample, in `nodes` as well as in your own dataset. These
+samples do not count towards `skip_errors`. The log has one line with how many there were for each
+reason, such as `skipped 312 of 13100 samples: too short (290), too long (22)`. So leave anything
+that differs between samples out of the reason. It is an error if every sample is skipped.
+
+This does not work for streaming and ray datasets or a finished `DataLoader` either.

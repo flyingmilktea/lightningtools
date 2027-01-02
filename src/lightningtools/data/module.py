@@ -180,10 +180,8 @@ def make_loader(
         return loader
     if options.get("sampler") is None and options.get("batch_sampler") is None:
         options.setdefault("shuffle", train)
-    if not skip_errors:
-        return DataLoader(dataset, **options)
     options["collate_fn"] = SkippingCollate(options["collate_fn"])
-    return SkippingLoader(SkippingDataset(dataset, skip_errors), **options)
+    return SkippingLoader(SkippingDataset(dataset, skip_errors or 0), **options)
 
 
 def is_rows(dataset: Any) -> bool:
@@ -203,7 +201,8 @@ class DataModule(L.LightningDataModule):
     applied to each batch, after all of these. nodes and keep need a dataset with an index.
 
     Up to skip_errors samples that fail to load are skipped with a warning, 100 by default.
-    0 turns it off. Not for streaming and ray datasets, where any error stops the run.
+    0 turns it off. Those that raise SkipSample are always skipped, without a limit. Not for
+    streaming and ray datasets, where any error stops the run.
 
     Other arguments such as batch_size are passed on to the loader. train_dataloader and
     val_dataloader are for arguments that differ between the two.
