@@ -32,7 +32,8 @@ def test_fit_updates_every_optimizer(fit, names, same_batch, steps):
     for name, weight in module.state_dict().items():
         assert not torch.equal(before[name], weight), name
     for name in names:
-        assert f"train_{name}/loss" in trainer.callback_metrics
+        section = "train" if len(names) == 1 else f"train_{name}"
+        assert f"{section}/loss" in trainer.callback_metrics
     assert "valid/loss" in trainer.callback_metrics
 
 
@@ -158,7 +159,7 @@ def test_gradients_are_clipped_without_loss_scale(fit, scale):
     trainer = fit(module, plugins=[plugin], limit_train_batches=1)
 
     # the gradient is 2 * y * x, and y is 0 in this batch for the first sample
-    assert 0.5 < trainer.callback_metrics["train_g/grad_norm"] < 100
+    assert 0.5 < trainer.callback_metrics["train/grad_norm"] < 100
     moved = [(a - b.detach()).flatten() for a, b in zip(before, module.parameters())]
     assert torch.cat(moved).norm() == pytest.approx(0.5, rel=1e-3)
 
@@ -265,7 +266,7 @@ def test_gradient_norm_is_logged_before_clipping(fit, limit, batches):
 
     trainer = fit(module, log_every_n_steps=batches)
 
-    found = logged(trainer, "train_g/grad_norm")
+    found = logged(trainer, "train/grad_norm")
     assert len(norms) == 20 // batches
     assert found == pytest.approx(norms, rel=1e-4)
     assert max(found) > 0.01
@@ -334,7 +335,7 @@ def test_gradient_norm_is_logged_between_steps(fit):
     module = ToyModule()
     module.accumulate_grad_batches = 4
     trainer = fit(module, log_every_n_steps=3)
-    assert len(logged(trainer, "train_g/grad_norm")) >= 4
+    assert len(logged(trainer, "train/grad_norm")) >= 4
 
 
 def module_that_records_steps(same_batch=False, batches=1):
@@ -372,7 +373,7 @@ def test_steps_are_batches(fit, tmp_path, same_batch, batches):
     assert seen == expected
 
     # same as the step that lightning gives to loggers
-    for name in ("step_g", "step_d", "val_step_g"):
+    for name in ("step_g", "step_d", "valid/step_g"):
         found = [(x, v[name]) for x, v in trainer.logger.metrics if name in v]
         assert found
         # the last one of each optimizer when they take turns

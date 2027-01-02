@@ -76,8 +76,10 @@ reporter.report("attention_entropy", entropy)
 reporter.report("sample", tag="audio", wav=wav)  # after reporter.register("audio", fn)
 ```
 
-In validation and testing, `val_` or `test_` is added in front of the name, unless it already
-has it, or is grouped by the split as in `valid/loss`.
+In training, the name is used as it is. In validation, `sample` becomes `valid/sample`, next to
+`valid/loss`. A name with a section of its own, such as `attention/entropy`, becomes
+`valid_attention/entropy`. In testing it is `test` instead of `valid`. Names that already have the
+split stay as they are, such as `val_loss`.
 
 It does nothing in deployment. For your own `Trainer` with a plain `LightningModule`, add
 `lightningtools.ReporterCallback()` to its callbacks. Without lightning:

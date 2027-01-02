@@ -10,6 +10,9 @@ from loguru import logger
 from lightningtools.summary import print_run
 from lightningtools.utils import count_batches
 
+# names of values in training start with one of these, see log_section of the module
+TRAIN_SECTIONS = ("train/", "train_")
+
 
 class ConsoleResults(Callback):
     """Prints what is going to run, unless enable_model_summary of the trainer is off, and
@@ -69,7 +72,7 @@ class ConsoleResults(Callback):
 
     def on_train_epoch_end(self, trainer, pl_module):
         if not trainer.enable_validation:
-            self.show(trainer, pl_module, "train_")
+            self.show(trainer, pl_module, TRAIN_SECTIONS)
 
     def show(self, trainer, pl_module, prefix):
         metrics = {

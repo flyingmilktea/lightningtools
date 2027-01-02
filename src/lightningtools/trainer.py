@@ -13,6 +13,7 @@ from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from lightningtools import ReporterCallback, reporter
 from lightningtools._notes import add_note
+from lightningtools.binding import suggest
 from lightningtools.config import expand_shortcuts, get_members, make_plan
 from lightningtools.flops import CountFlops
 from lightningtools.pipeline import (
@@ -22,7 +23,7 @@ from lightningtools.pipeline import (
     Pipeline,
     check_batch,
 )
-from lightningtools.progress import ConsoleResults
+from lightningtools.progress import TRAIN_SECTIONS, ConsoleResults
 from lightningtools.utils import count_batches, detach_any
 
 DEFAULT_MONITOR = "valid/loss"
@@ -272,6 +273,11 @@ class BaseLightningModule(L.LightningModule):
             return losses
         return {f"{optimizer_name}/{k}": v for k, v in losses.items()}
 
+    def log_section(self, optimizer_name: str) -> str:
+        """In front of the names of its values, so that wandb groups them."""
+        is_only_one = len(set(self.optimizer_order)) == 1
+        return "train" if is_only_one else f"train_{optimizer_name}"
+
     def optimizer_step_on(
         self, batch: dict[str, Any], batch_idx: int, optimizer_idx: int
     ) -> dict[str, Any] | None:
@@ -306,7 +312,7 @@ class BaseLightningModule(L.LightningModule):
                 self.accumulate(opt, optimizer_name, total_loss, batch_idx)
 
         reporter.report_dict(
-            {f"train_{optimizer_name}/{k}": v for k, v in logs.items()}
+            {f"{self.log_section(optimizer_name)}/{k}": v for k, v in logs.items()}
         )
         return {
             "loss_dict": self.name_losses(optimizer_name, detach_any(loss_dict)),
@@ -373,7 +379,7 @@ class BaseLightningModule(L.LightningModule):
         def hook_and_clip(optimizer):
             hook(optimizer)
             norm = gradient_norm(parameters_of(opt))
-            reporter.report_dict({f"train_{name}/grad_norm": norm})
+            reporter.report_dict({f"{self.log_section(name)}/grad_norm": norm})
             self.configure_gradient_clipping(optimizer, self.clip_val_of(name), "norm")
             done["step"] = True
 
@@ -468,7 +474,7 @@ class BaseLightningModule(L.LightningModule):
             monitor = self.scheduler_monitors.get(scheduler)
             if monitor is None:
                 continue
-            is_trained_on = monitor.startswith("train_")
+            is_trained_on = monitor.startswith(TRAIN_SECTIONS)
             if after_validation != (
                 self.trainer.enable_validation and not is_trained_on
             ):
@@ -476,9 +482,11 @@ class BaseLightningModule(L.LightningModule):
             if monitor in metrics:
                 self.lr_scheduler_step(scheduler, metrics[monitor])
             elif metrics:
+                match = suggest(monitor, metrics)
+                hint = f" Did you mean `{match}`?" if match else ""
                 raise ValueError(
                     f"ReduceLROnPlateau follows {monitor}, which is not one of "
-                    f"{sorted(metrics)}. Set scheduler_monitor."
+                    f"{sorted(metrics)}. Set scheduler_monitor.{hint}"
                 )
 
     def step_lr_schedulers(

@@ -40,7 +40,7 @@ def test_training_results_are_printed_without_validation(fit, messages):
 
     results = [x for x in messages if x.startswith("epoch")]
     assert len(results) == 2
-    assert "train_g/loss" in results[0]
+    assert "train/loss" in results[0]
 
 
 def test_results_are_not_printed_by_default(fit, messages):

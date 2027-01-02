@@ -97,12 +97,12 @@ class ReporterCallback(L.Callback):
         self.end_batch()
 
     def on_validation_epoch_start(self, trainer, pl_module):
-        self.start_batch(trainer, "val")
+        self.start_batch(trainer, "valid")
 
     def on_validation_batch_start(
         self, trainer, pl_module, batch, batch_idx, dataloader_idx=0
     ):
-        self.start_batch(trainer, "val", batch_idx == 0 and dataloader_idx == 0)
+        self.start_batch(trainer, "valid", batch_idx == 0 and dataloader_idx == 0)
 
     def on_validation_batch_end(self, *args, **kwargs):
         self.end_batch()

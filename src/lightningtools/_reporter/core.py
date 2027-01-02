@@ -42,7 +42,7 @@ class Run:
     def set_step(self, step: int, split: str = TRAIN) -> None:
         """Call before each batch. In other splits than train, step is the training step
         reached so far, scalars are averaged, media is only logged for the first batch, and
-        the split is added in front of names, unless they have it as in test_loss or valid/loss.
+        the split is added to names, see full_name.
         """
         self.flush_delayed()
         self.first_batch = split != self.split
@@ -52,10 +52,17 @@ class Run:
         self.split = split
 
     def full_name(self, name: str) -> str:
-        named = (f"{self.split}_", f"{self.split}/", "valid/", "validation/")
+        """In other splits than train, loss becomes valid/loss, and attention/entropy becomes
+        valid_attention/entropy. wandb makes a section for everything before the first slash.
+        Names that already have the split stay, such as valid/loss, val_loss or test_loss.
+        """
+        if self.split in ("val", "valid"):
+            named = ("val_", "val/", "valid/", "validation/")
+        else:
+            named = (f"{self.split}_", f"{self.split}/")
         if self.split == TRAIN or name.startswith(named):
             return name
-        return f"{self.split}_{name}"
+        return f"{self.split}{'_' if '/' in name else '/'}{name}"
 
     def is_log_step(self):
         if self.split != TRAIN:

@@ -47,15 +47,15 @@ def train(fit, cfg, **kwargs):
 
 # names of metrics besides the total, and output of inference
 CASES = {
-    "classifier": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
-    "scheduler": ({"main/ce", "main/accuracy"}, "logits", (3, 4)),
-    "target_network": ({"main/mse", "main/similar"}, "reconstruction", (3, 4)),
-    "data_nodes": ({"main/ce"}, "logits", (3, 4)),
-    "chain": ({"main/mse"}, "reconstruction", (3, 4)),
-    "flow_matching": ({"main/mse"}, "sample", (3, 4)),
-    "language_model": ({"main/ce"}, "sample", (3, 11)),
-    "gan": ({"g/adv", "d/adv"}, "fake", (3, 4)),
-    "vocoder": ({"main/mel"}, "fake", (3, 4)),
+    "classifier": ({"train/ce", "train/accuracy"}, "logits", (3, 4)),
+    "scheduler": ({"train/ce", "train/accuracy"}, "logits", (3, 4)),
+    "target_network": ({"train/mse", "train/similar"}, "reconstruction", (3, 4)),
+    "data_nodes": ({"train/ce"}, "logits", (3, 4)),
+    "chain": ({"train/mse"}, "reconstruction", (3, 4)),
+    "flow_matching": ({"train/mse"}, "sample", (3, 4)),
+    "language_model": ({"train/ce"}, "sample", (3, 11)),
+    "gan": ({"train_g/adv", "train_d/adv"}, "fake", (3, 4)),
+    "vocoder": ({"train/mel"}, "fake", (3, 4)),
 }
 
 
@@ -67,7 +67,7 @@ def test_use_case_trains_and_exports(fit, load_config, tmp_path, name):
     module, trainer = train(fit, load_config(name), max_epochs=3)
 
     logged = set(trainer.callback_metrics)
-    assert {f"train_{x}" for x in metrics} <= logged
+    assert metrics <= logged
     assert "valid/loss" in logged
     changed = [
         k for k, v in first.state_dict().items() if not v.equal(module.state_dict()[k])
@@ -263,8 +263,8 @@ PLATEAU = (
         # follows each validation, not each epoch
         (None, {"val_check_interval": 0.5}, 4),
         (None, {"check_val_every_n_epoch": 2}, 1),
-        ("train_main/loss", {}, 2),
-        ("train_main/loss", {"limit_val_batches": 0}, 2),
+        ("train/loss", {}, 2),
+        ("train/loss", {"limit_val_batches": 0}, 2),
     ],
 )
 def test_plateau_scheduler_from_config(fit, load_config, monitor, options, steps):
@@ -280,9 +280,15 @@ def test_plateau_scheduler_from_config(fit, load_config, monitor, options, steps
     assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(lr)
 
 
-def test_plateau_scheduler_with_unknown_monitor(fit, load_config):
-    cfg = load_config("classifier", PLATEAU, "+scheduler_monitor=valid/typo")
-    with pytest.raises(ValueError, match="valid/typo, which is not one of"):
+@pytest.mark.parametrize(
+    ("monitor", "hint"),
+    # the second one was its name in older versions
+    [("valid/los", "valid/loss"), ("train_main/loss", "train/loss")],
+)
+def test_plateau_scheduler_with_unknown_monitor(fit, load_config, monitor, hint):
+    cfg = load_config("classifier", PLATEAU, f"+scheduler_monitor={monitor}")
+    message = f"{monitor}, which is not one of .* Did you mean `{hint}`"
+    with pytest.raises(ValueError, match=message):
         train(fit, cfg)
 
 
@@ -583,7 +589,7 @@ def test_simple_module_trains_without_subclass(fit):
 
     assert trainer.global_step == 20
     assert not torch.equal(before, module.model.weight)
-    assert "train_main/mse" in trainer.callback_metrics
+    assert "train/mse" in trainer.callback_metrics
     assert "valid/mse" in trainer.callback_metrics
     assert module({"x": torch.zeros(3, 4)})["y"].shape == (3, 1)
 

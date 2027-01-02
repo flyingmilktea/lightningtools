@@ -106,7 +106,8 @@ step in the logs count batches. Gradients since the last step are not saved in c
 
 ## Gradient norms
 
-`train_<optimizer>/grad_norm` is logged at each step of an optimizer, before clipping. Use it to
+`train/grad_norm` is logged at each step of the optimizer, before clipping. With several
+optimizers, each one has its own, such as `train_generator/grad_norm`. Use it to
 choose `gradient_clip_val`, which limits the norm. Set it in `trainer` for all optimizers, or in
 an entry of [`optimizers`](config.md#several-optimizers) for one of them:
 
