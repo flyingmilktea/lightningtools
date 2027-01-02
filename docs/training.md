@@ -114,7 +114,8 @@ To train with a larger batch than fits in memory, average the gradients of sever
 trainer: {accumulate_grad_batches: 4}
 ```
 
-The batches left at the end of an epoch also make a step. `max_steps` and schedulers with
+It cannot be combined with [`repeat`](config.md#how-often-each-one-is-trained), unless optimizers
+take turns. The batches left at the end of an epoch also make a step. `max_steps` and schedulers with
 `scheduler_interval: step` count steps of the optimizer. Gradients since the last step are not saved
 in checkpoints.
 

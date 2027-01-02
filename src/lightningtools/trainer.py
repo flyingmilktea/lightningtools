@@ -114,6 +114,12 @@ class BaseLightningModule(L.LightningModule):
                 "accumulate_grad_batches is a number of batches from 1, not "
                 f"`{accumulate_grad_batches}`."
             )
+        if accumulate_grad_batches > 1 and same_batch and has_repeats(plan.order):
+            raise ValueError(
+                "accumulate_grad_batches does not work with `repeat`, since that would add "
+                "up gradients of the same batch. Remove one of them, or set "
+                "`same_batch: false` to repeat on different batches."
+            )
         self.accumulate_grad_batches = accumulate_grad_batches
         # gradients by name of optimizer, between two steps. Not left in the parameters,
         # where the losses of other optimizers would add to them
@@ -420,6 +426,10 @@ class BaseLightningModule(L.LightningModule):
         if self.same_batch or len(set(order)) == 1:
             return "loss"
         return f"loss_{order[batch_idx % len(order)]}"
+
+
+def has_repeats(order: list[str]) -> bool:
+    return len(order) != len(set(order))
 
 
 def first_sample(batch: Any) -> Any:

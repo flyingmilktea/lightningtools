@@ -143,3 +143,11 @@ def test_loss_scale_of_several_optimizers_is_rejected(fit, monkeypatch):
     )
     with pytest.raises(ValueError, match="Use bf16-mixed"):
         fit(module)
+
+
+def test_repeats_on_the_same_batch_are_rejected(load_config):
+    """They would add up gradients of that batch instead of several ones."""
+    overrides = ["+trainer.accumulate_grad_batches=2", "+optimizers.d.repeat=2"]
+    with pytest.raises(ValueError, match="does not work with `repeat`"):
+        build_module(load_config("gan", *overrides))
+    build_module(load_config("gan", *overrides, "+same_batch=false"))
