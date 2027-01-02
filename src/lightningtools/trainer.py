@@ -17,6 +17,7 @@ from lightningtools.config import expand_shortcuts, get_members, make_plan
 from lightningtools.flops import CountFlops
 from lightningtools.pipeline import (
     TOTAL,
+    LossSet,
     OverwriteWarnings,
     Pipeline,
     check_batch,
@@ -202,13 +203,21 @@ class BaseLightningModule(L.LightningModule):
         with their total as loss, and what to log. None if there is nothing to train on.
         """
         check_batch(batch)
+        losses: Any = self.losses[name]
+        # subclasses can replace it with a function
+        if (
+            optimizer_idx is not None
+            and isinstance(losses, LossSet)
+            and not losses.active(self.global_step, is_training=True)
+        ):
+            return None  # the pipeline would run for nothing
         pipeline: Any = self.pipelines[name]
         model_output = pipeline(
             **batch, optimizer_idx=optimizer_idx, step=self.global_step
         )
         values = batch | model_output
         context = {"step": self.global_step, "skipped": pipeline.skipped}
-        loss_dict = self.losses[name](**values, **context, optimizer_idx=optimizer_idx)
+        loss_dict = losses(**values, **context, optimizer_idx=optimizer_idx)
         if len(loss_dict) == 0:
             return None
         total = sum(map(torch.mean, loss_dict.values()))

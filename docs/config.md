@@ -113,6 +113,9 @@ loss:
   adv: {fn: my_project.adversarial_loss, scale: 0.1, train_only: true}
 ```
 
+While no loss of an optimizer has reached its `start_step`, its pipeline does not run in training,
+so neither do functions in it that store a value for another optimizer.
+
 `pipeline` runs in training and validation. `inference` is what gets exported, and is a list of
 nodes too. With one optimizer, you can leave it out to use `pipeline`.
 

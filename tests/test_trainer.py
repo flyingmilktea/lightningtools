@@ -204,3 +204,32 @@ def test_hook_set_on_the_object_is_kept(fit):
     trainer = fit(module, limit_train_batches=4)
 
     assert len(calls) == trainer.global_step == 4
+
+
+@pytest.mark.parametrize("same_batch", [False, True])
+def test_pipeline_waits_for_its_first_loss(fit, same_batch):
+    """Like a discriminator that starts later."""
+    module: Any = ToyModule(("g", "d"))
+    module.same_batch = same_batch
+    module.losses["d"].losses[0].start_step = 10
+    steps: dict[str, list[int]] = {"g": [], "d": []}
+    for name in ("g", "d"):
+        pipeline = module.pipelines[name]
+
+        def run(pipeline=pipeline, name=name, **values):
+            steps[name].append(values["step"])
+            result = pipeline(**values)
+            module.pipelines[name].skipped = pipeline.skipped
+            return result
+
+        run.skipped = []  # ty: ignore
+        module.pipelines[name] = run
+    start = module.d.weight.detach().clone()
+
+    fit(module, val=True)
+
+    trained = [step for step in steps["d"] if step]
+    assert trained
+    assert min(trained) >= 10
+    assert min(steps["g"]) == 0
+    assert not torch.equal(module.d.weight, start)

@@ -264,6 +264,13 @@ class LossSet:
         self.losses = list(losses)
         self.warnings = OverwriteWarnings()
 
+    def active(self, step: int, is_training: bool) -> list[Loss]:
+        return [
+            loss
+            for loss in self.losses
+            if step >= loss.start_step and (is_training or not loss.train_only)
+        ]
+
     def __call__(
         self,
         /,
@@ -272,11 +279,6 @@ class LossSet:
         skipped: Iterable[tuple[Node, str]] | None = None,
         **values: Any,
     ) -> dict[str, Any]:
-        active = [
-            loss
-            for loss in self.losses
-            if step >= loss.start_step
-            and not (loss.train_only and optimizer_idx is None)
-        ]
+        active = self.active(step, optimizer_idx is not None)
         values["step"] = step
         return collect_results(active, values, skipped, self.warnings, kind="loss")
