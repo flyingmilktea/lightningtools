@@ -36,6 +36,7 @@ class OptimizerConfig:
     scheduler_interval: str | None = None  # step or epoch
     scheduler_monitor: str | None = None  # only for ReduceLROnPlateau
     params: list | None = None  # names of modules, or None for everything
+    gradient_clip_val: float | None = None  # None for the one of all optimizers
 
 
 # settings that are allowed in each kind of entry in the config
@@ -266,6 +267,12 @@ def check_optimizer(name: str, config: Mapping[str, Any]) -> None:
     reject(
         not isinstance(repeat, int) or repeat < 1,
         f"repeat of optimizer {name} is a number of turns from 1, not `{repeat}`.",
+    )
+    limit = config.get("gradient_clip_val", 0)
+    reject(
+        not isinstance(limit, (int, float)) or limit < 0,
+        f"gradient_clip_val of optimizer {name} is a number, or 0 for no limit, not "
+        f"`{limit}`.",
     )
     where = "" if name == OPTIMIZER_NAME else f"optimizers.{name}."
     for key in ("pipeline", "loss"):

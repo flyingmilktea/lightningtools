@@ -135,6 +135,7 @@ inference:
 | --- | --- |
 | `params` | Names in `model` that it trains |
 | `optimizer`, `scheduler`, `pipeline`, `loss` | Same as at the top level with one optimizer |
+| `gradient_clip_val` | Limit for its gradients, instead of the one in `trainer`. 0 for no limit |
 | `repeat` | Number of turns in a row, 1 by default |
 
 Optimizers take turns, one batch each. `same_batch: true` at the top level runs all of them on

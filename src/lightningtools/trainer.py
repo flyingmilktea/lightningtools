@@ -70,7 +70,8 @@ class BaseLightningModule(L.LightningModule):
         several, with one of each by name. They take turns on batches, or all run on
         every batch with same_batch. Validation uses the first one.
 
-        gradient_clip_val limits the norm of gradients, for each optimizer.
+        gradient_clip_val limits the norm of gradients, for each optimizer. Those in
+        optimizers can have one of their own. The norm before that is always logged.
 
         accumulate_grad_batches is the number of batches to average gradients over before
         each step of an optimizer, counted for each optimizer. The last step of an epoch
@@ -334,7 +335,9 @@ class BaseLightningModule(L.LightningModule):
         if grads is None:
             return
         opt = self.get_optimizer(optimizer_idx)
-        if self.clipped_step(opt, grads, batch_idx):
+        if self.clipped_step(
+            opt, grads, batch_idx, self.optimizer_order[optimizer_idx]
+        ):
             # free the memory until the next backward
             opt.zero_grad()
         self.step_lr_schedulers(
@@ -353,7 +356,7 @@ class BaseLightningModule(L.LightningModule):
                 self.step_accumulated(batch_idx, idx, turns - 1)
 
     def clipped_step(
-        self, opt: Any, grads: list[torch.Tensor | None], batch_idx: int
+        self, opt: Any, grads: list[torch.Tensor | None], batch_idx: int, name: str
     ) -> bool:
         """Whether there was a step. Subclasses can skip it in their optimizer_step."""
         hook = self.on_before_optimizer_step
@@ -366,7 +369,9 @@ class BaseLightningModule(L.LightningModule):
 
         def hook_and_clip(optimizer):
             hook(optimizer)
-            self.configure_gradient_clipping(optimizer, self.gradient_clip_val, "norm")
+            norm = gradient_norm(parameters_of(opt))
+            reporter.report_dict({f"train_{name}/grad_norm": norm})
+            self.configure_gradient_clipping(optimizer, self.clip_val_of(name), "norm")
             done["step"] = True
 
         # not before the step, where gradients are still scaled up with 16-mixed. Not in a
@@ -385,6 +390,10 @@ class BaseLightningModule(L.LightningModule):
                 "optimizer.step(closure=optimizer_closure), or call it to skip the step."
             )
         return done["step"]
+
+    def clip_val_of(self, name: str) -> float | None:
+        own = self.optimizer_configs[name].gradient_clip_val
+        return self.gradient_clip_val if own is None else own
 
     def get_optimizer(self, optimizer_idx: int) -> Any:
         optimizers = self.optimizers()
@@ -559,6 +568,16 @@ def call_factory(factory: Callable[..., Any], argument: Any) -> Any:
 
 def parameters_of(opt: Any) -> list[torch.nn.Parameter]:
     return [p for group in opt.param_groups for p in group["params"]]
+
+
+def gradient_norm(params: Iterable[torch.nn.Parameter]) -> torch.Tensor:
+    """As a tensor, since reading it would make the GPU finish its work on every step."""
+    grads = [p.grad for p in params if p.grad is not None]
+    grads = [x.coalesce().values() if x.is_sparse else x for x in grads]
+    norms = [torch.linalg.vector_norm(x) for x in grads]
+    if not norms:
+        return torch.zeros(())
+    return torch.linalg.vector_norm(torch.stack([x.to(norms[0]) for x in norms]))
 
 
 def set_gradients(

@@ -104,6 +104,18 @@ same as in Lightning. With several optimizers, each one counts its own turns.
 `ModelCheckpoint` count steps of the optimizer. `val_check_interval`, `log_every_n_steps` and the
 step in the logs count batches. Gradients since the last step are not saved in checkpoints.
 
+## Gradient norms
+
+`train_<optimizer>/grad_norm` is logged at each step of an optimizer, before clipping. Use it to
+choose `gradient_clip_val`, which limits the norm. Set it in `trainer` for all optimizers, or in
+an entry of [`optimizers`](config.md#several-optimizers) for one of them:
+
+```yaml
+trainer: {gradient_clip_val: 10}
+optimizers:
+  discriminator: {gradient_clip_val: 1}
+```
+
 ## Averaged weights
 
 An exponential moving average of the weights often gives better samples from generative models.
