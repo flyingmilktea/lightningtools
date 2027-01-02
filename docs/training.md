@@ -98,7 +98,7 @@ trainer:
 ```
 
 `${run_name:}` is the name of the run's folder, such as `baseline-v1`. The folder also keeps the id
-of the run in wandb, which continues the same one after resuming.
+of the run in wandb, so resuming in the same folder continues that run.
 
 ## Optimization
 

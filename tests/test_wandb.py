@@ -1,6 +1,7 @@
 """Settings of WandbLogger that depend on the output folder. Nothing is sent to wandb."""
 
 import pytest
+from lightning.pytorch.utilities import rank_zero_only
 from omegaconf import OmegaConf
 
 from lightningtools.cli import continue_wandb_run
@@ -15,11 +16,11 @@ def make_config(logger):
     return config
 
 
-def test_same_folder_continues_the_same_run(tmp_path):
+def test_resuming_in_the_same_folder_continues_the_same_run(tmp_path):
     (tmp_path / "other").mkdir()
     configs = [make_config(WANDB), make_config([CSV, WANDB]), make_config(WANDB)]
     for config, folder in zip(configs, ("", "", "other")):
-        continue_wandb_run(config, tmp_path / folder)
+        continue_wandb_run(config, tmp_path / folder, resume=True)
 
     first, second, other = configs[0].logger, configs[1].logger[1], configs[2].logger
     assert first.id == second.id != other.id
@@ -27,12 +28,24 @@ def test_same_folder_continues_the_same_run(tmp_path):
     assert configs[1].logger[0] == CSV
 
 
+def test_starting_again_is_a_new_run(tmp_path, monkeypatch):
+    """Such as after an error before the first checkpoint."""
+    first, second, other_gpu, resumed = [make_config(WANDB) for _ in range(4)]
+    continue_wandb_run(first, tmp_path, resume=False)
+    continue_wandb_run(second, tmp_path, resume=None)
+    with monkeypatch.context() as patch:
+        patch.setattr(rank_zero_only, "rank", 1)
+        continue_wandb_run(other_gpu, tmp_path, resume=False)
+    continue_wandb_run(resumed, tmp_path, resume=True)
+    assert first.logger.id != second.logger.id == resumed.logger.id
+
+
 @pytest.mark.parametrize(
     "logger", [None, True, CSV, WANDB | {"id": "mine", "save_dir": "."}, [WANDB, WANDB]]
 )
 def test_other_settings_are_kept(tmp_path, logger):
     config = make_config(logger)
-    continue_wandb_run(config, tmp_path)
+    continue_wandb_run(config, tmp_path, resume=True)
     assert config == make_config(logger)
     assert not (tmp_path / "wandb_id").exists()
 

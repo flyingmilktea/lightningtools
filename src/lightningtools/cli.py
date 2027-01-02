@@ -22,6 +22,7 @@ from hydra.core.hydra_config import HydraConfig
 from hydra.utils import get_object, instantiate
 from lightning.pytorch.callbacks import Checkpoint, ModelCheckpoint
 from lightning.pytorch.loggers import CSVLogger
+from lightning.pytorch.utilities import rank_zero_only
 from lightning.pytorch.utilities.exceptions import MisconfigurationException
 from loguru import logger
 from omegaconf import DictConfig, OmegaConf, open_dict
@@ -245,9 +246,9 @@ def keep_metrics(folder):
         metrics.rename(path)
 
 
-def continue_wandb_run(config, folder):
-    """Let runs in the same output folder log to the same run of wandb, by keeping its id
-    there. Only if there is a single WandbLogger, without settings that pick a run.
+def continue_wandb_run(config, folder, resume):
+    """Log to the same run of wandb after resuming in the same output folder, by keeping its
+    id there. Only if there is a single WandbLogger, without settings that pick a run.
     """
     loggers = config.get("logger")
     found = [
@@ -262,8 +263,12 @@ def continue_wandb_run(config, folder):
         found[0].setdefault("save_dir", str(folder))
         if {"id", "version", "experiment"} & set(found[0]):
             return
+        if getattr(
+            rank_zero_only, "rank", 0
+        ):  # only the first process logs, and keeps the id
+            return
         path = folder / "wandb_id"
-        if not path.exists():
+        if not (resume and path.exists()):
             path.write_text(secrets.token_hex(4))
         found[0].id = path.read_text().strip()
 
@@ -281,7 +286,7 @@ def build_trainer(cfg):
         manual: Any = {k: v for k, v in MANUAL_KEYS.items() if k in config}
         return instantiate(config, _convert_="partial", **manual)
     path = HydraConfig.get().runtime.output_dir
-    continue_wandb_run(config, Path(path))
+    continue_wandb_run(config, Path(path), cfg.get("resume"))
     options = instantiate(config, _convert_="all")
     for key in MANUAL_KEYS:
         options.pop(key, None)
